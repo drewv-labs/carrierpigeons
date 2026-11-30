@@ -135,7 +135,7 @@ var coopMigrateCmd = &cobra.Command{
 
 var coopProvisionRolesCmd = &cobra.Command{
 	Use:   "provision-roles",
-	Short: "Provision least-privilege PostgreSQL roles (ctd_ingestor write role & pigeoncare_ro read-only role)",
+	Short: "Provision least-privilege PostgreSQL roles (ctd_ingestor, pigeoncare_ro, & usr_pigeonmath)",
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		parentCtx := cmd.Context()
 		if parentCtx == nil {
@@ -149,6 +149,7 @@ var coopProvisionRolesCmd = &cobra.Command{
 		f := cmd.Flags()
 		ingestPass, _ := f.GetString("ingest-password")
 		roPass, _ := f.GetString("readonly-password")
+		mathPass, _ := f.GetString("math-password")
 
 		store, err := openOperatorStoreForConfig(ctx, cfg)
 		if err != nil {
@@ -159,10 +160,10 @@ var coopProvisionRolesCmd = &cobra.Command{
 		if err := store.EnsureSchema(ctx); err != nil {
 			return err
 		}
-		if err := store.ProvisionRoles(ctx, ingestPass, roPass); err != nil {
+		if err := store.ProvisionRoles(ctx, ingestPass, roPass, mathPass); err != nil {
 			return err
 		}
-		fmt.Fprintln(cmd.OutOrStdout(), "[+] Provisioned PostgreSQL roles: ctd_ingestor (COPY/INSERT) & pigeoncare_ro (STRICT READ-ONLY on public.* + pigeonmath view privileges).")
+		fmt.Fprintln(cmd.OutOrStdout(), "[+] Provisioned PostgreSQL roles: ctd_ingestor (COPY/INSERT), pigeoncare_ro (STRICT READ-ONLY on public.* + pigeonmath view privileges), & usr_pigeonmath (STRICT READ-ONLY on public.* + full ownership over pigeonmath schema).")
 		return nil
 	},
 }
@@ -321,6 +322,7 @@ func init() {
 	coopActivityCmd.Flags().IntP("limit", "n", 25, "Maximum attribution rows to display")
 	coopProvisionRolesCmd.Flags().String("ingest-password", "", "Password for ctd_ingestor role")
 	coopProvisionRolesCmd.Flags().String("readonly-password", "", "Password for pigeoncare_ro role")
+	coopProvisionRolesCmd.Flags().String("math-password", "", "Password for usr_pigeonmath role")
 	coopPruneCmd.Flags().String("older-than", "", "Delete telemetric_ledger rows older than this duration (e.g. 24h, 720h, 30d)")
 	coopPruneCmd.Flags().Int("batch-size", db.DefaultLedgerPruneBatchLimit, "Maximum rows deleted per transaction batch")
 }

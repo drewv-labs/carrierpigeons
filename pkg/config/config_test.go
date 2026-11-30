@@ -1793,3 +1793,45 @@ func TestWriteAtomicFile0600FsyncDurability(t *testing.T) {
 		t.Fatal("expected EIO NOT to be ignored during dir sync")
 	}
 }
+
+func TestWorkstationMathDatabaseURLDerivationAndMeshIsolation(t *testing.T) {
+	t.Setenv("USR_PIGEONMATH_PASSWORD", "")
+	t.Setenv("PIGEONMATH_PASSWORD", "")
+	t.Setenv("PIGEONS_MATH_DB_URL", "")
+	t.Setenv("PIGEONMATH_DB_URL", "")
+
+	// Loopback derives default dev usr_pigeonmath DSN.
+	loopback := deriveMathURL("postgres://pigeoncoop_admin:ctd_dev_password@127.0.0.1:5432/edge_ledger")
+	if loopback != "postgres://usr_pigeonmath:pigeonmath_dev_password@127.0.0.1:5432/edge_ledger" {
+		t.Fatalf("unexpected loopback derived math URL: %q", loopback)
+	}
+
+	// Non-loopback without explicit password fails closed (returns empty).
+	remoteEmpty := deriveMathURL("postgres://pigeoncoop_admin:strong_pw@192.0.2.50:5432/edge_ledger")
+	if remoteEmpty != "" {
+		t.Fatalf("expected empty derived math URL for remote host without password env, got %q", remoteEmpty)
+	}
+
+	// Non-loopback with USR_PIGEONMATH_PASSWORD derives cleanly.
+	t.Setenv("USR_PIGEONMATH_PASSWORD", "remote_math_secret")
+	remoteWithPW := deriveMathURL("postgres://pigeoncoop_admin:strong_pw@192.0.2.50:5432/edge_ledger?sslmode=require")
+	if remoteWithPW != "postgres://usr_pigeonmath:remote_math_secret@192.0.2.50:5432/edge_ledger?sslmode=require" {
+		t.Fatalf("unexpected remote derived math URL: %q", remoteWithPW)
+	}
+
+	// MeshProfilePatch clears stale MathDatabaseURL when DatabaseURL changes without MathDatabaseURL.
+	newDB := "postgres://pigeoncoop_admin:new_pw@192.0.2.60:5432/edge_ledger"
+	base := MeshProfileConfig{
+		DatabaseURL:     "postgres://pigeoncoop_admin:old_pw@192.0.2.50:5432/edge_ledger",
+		MathDatabaseURL: "postgres://usr_pigeonmath:old_math@192.0.2.50:5432/edge_ledger",
+	}
+	patched := (MeshProfilePatch{DatabaseURL: &newDB}).Apply(base)
+	if patched.MathDatabaseURL != "" {
+		t.Fatalf("expected stale MathDatabaseURL cleared on DB change, got %q", patched.MathDatabaseURL)
+	}
+
+	// Known default password guard includes pigeonmath_dev_password.
+	if !isKnownDefaultDBPassword("pigeonmath_dev_password") {
+		t.Fatal("expected pigeonmath_dev_password to be flagged as a known default DB password")
+	}
+}

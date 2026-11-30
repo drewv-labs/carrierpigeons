@@ -110,7 +110,7 @@ type BaseDB interface {
 	MathDB
 
 	EnsureSchema(ctx context.Context) error
-	ProvisionRoles(ctx context.Context, ingestPassword, readOnlyPassword string) error
+	ProvisionRoles(ctx context.Context, ingestPassword, readOnlyPassword, mathPassword string) error
 	UpsertMeshIdentity(ctx context.Context, identity core.MeshIdentity) error
 
 	// High-throughput & single-event CTD ingestion

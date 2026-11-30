@@ -104,6 +104,37 @@ func ResolveReadOnlyDBURL() string {
 	return DeriveReadOnlyURLFromAdmin(ResolveDBURL(), "")
 }
 
+// DeriveMathURLFromAdmin swaps the DSN credentials to the `usr_pigeonmath` role
+// (strictly read-only on `public.*` CTD Ledger with full ownership over `pigeonmath`).
+func DeriveMathURLFromAdmin(baseDSN, mathPassword string) string {
+	u, err := url.Parse(strings.TrimSpace(baseDSN))
+	if err != nil || u.Scheme == "" {
+		return baseDSN
+	}
+	if mathPassword == "" {
+		mathPassword = strings.TrimSpace(os.Getenv("USR_PIGEONMATH_PASSWORD"))
+	}
+	if mathPassword == "" {
+		mathPassword = strings.TrimSpace(os.Getenv("PIGEONMATH_PASSWORD"))
+	}
+	if mathPassword == "" {
+		mathPassword = "pigeonmath_dev_password"
+	}
+	u.User = url.UserPassword("usr_pigeonmath", mathPassword)
+	return u.String()
+}
+
+// ResolveMathDBURL resolves the dedicated PigeonMath DSN (`usr_pigeonmath`),
+// deriving `usr_pigeonmath` on the configured database host if no explicit PigeonMath DSN is set.
+func ResolveMathDBURL() string {
+	for _, key := range []string{"PIGEONMATH_DB_URL", "PIGEONS_MATH_DB_URL"} {
+		if val := strings.TrimSpace(os.Getenv(key)); val != "" {
+			return val
+		}
+	}
+	return DeriveMathURLFromAdmin(ResolveDBURL(), "")
+}
+
 // NormalizePMVName ensures any user/agent view name conforms to `pmv_<lowercase_slug>`.
 func NormalizePMVName(raw string) (string, error) {
 	name := strings.ToLower(strings.TrimSpace(raw))
@@ -862,29 +893,38 @@ func isLoopbackPGHost(host string) bool {
 
 func isDefaultRolePassword(pw string) bool {
 	switch pw {
-	case "ctd_dev_password", "ctd_ingest_password", "pigeoncare_readonly":
+	case "ctd_dev_password", "ctd_ingest_password", "pigeoncare_readonly", "pigeonmath_dev_password":
 		return true
 	default:
 		return false
 	}
 }
 
-func validateProvisionRolePasswords(host, ingestPassword, readOnlyPassword string) (string, string, error) {
+func validateProvisionRolePasswords(host, ingestPassword, readOnlyPassword, mathPassword string) (string, string, string, error) {
 	if ingestPassword == "" {
 		ingestPassword = strings.TrimSpace(os.Getenv("CTD_INGESTOR_PASSWORD"))
 	}
 	if readOnlyPassword == "" {
 		readOnlyPassword = strings.TrimSpace(os.Getenv("PIGEONCARE_RO_PASSWORD"))
 	}
+	if mathPassword == "" {
+		mathPassword = strings.TrimSpace(os.Getenv("USR_PIGEONMATH_PASSWORD"))
+	}
+	if mathPassword == "" {
+		mathPassword = strings.TrimSpace(os.Getenv("PIGEONMATH_PASSWORD"))
+	}
 
 	if !isLoopbackPGHost(host) {
 		if ingestPassword == "" || isDefaultRolePassword(ingestPassword) {
-			return "", "", fmt.Errorf("refusing to provision ctd_ingestor with empty or default password on non-loopback PostgreSQL host %q", host)
+			return "", "", "", fmt.Errorf("refusing to provision ctd_ingestor with empty or default password on non-loopback PostgreSQL host %q", host)
 		}
 		if readOnlyPassword == "" || isDefaultRolePassword(readOnlyPassword) {
-			return "", "", fmt.Errorf("refusing to provision pigeoncare_ro with empty or default password on non-loopback PostgreSQL host %q", host)
+			return "", "", "", fmt.Errorf("refusing to provision pigeoncare_ro with empty or default password on non-loopback PostgreSQL host %q", host)
 		}
-		return ingestPassword, readOnlyPassword, nil
+		if mathPassword == "" || isDefaultRolePassword(mathPassword) {
+			return "", "", "", fmt.Errorf("refusing to provision usr_pigeonmath with empty or default password on non-loopback PostgreSQL host %q", host)
+		}
+		return ingestPassword, readOnlyPassword, mathPassword, nil
 	}
 
 	if ingestPassword == "" {
@@ -893,7 +933,10 @@ func validateProvisionRolePasswords(host, ingestPassword, readOnlyPassword strin
 	if readOnlyPassword == "" {
 		readOnlyPassword = "pigeoncare_readonly"
 	}
-	return ingestPassword, readOnlyPassword, nil
+	if mathPassword == "" {
+		mathPassword = "pigeonmath_dev_password"
+	}
+	return ingestPassword, readOnlyPassword, mathPassword, nil
 }
 
 const (
@@ -950,12 +993,17 @@ func buildSCRAMSHA256Verifier(password string) (string, error) {
 	return buildSCRAMSHA256VerifierWithSalt(password, salt, scramSHA256Iterations)
 }
 
-func buildProvisionRolesSQL(mathSchema, ingestVerifier, readOnlyVerifier string) string {
+func buildProvisionRolesSQL(mathSchema, ingestVerifier, readOnlyVerifier, mathVerifier string) string {
 	escapeLit := func(v string) string {
 		return "'" + strings.ReplaceAll(v, "'", "''") + "'"
 	}
 	return fmt.Sprintf(`
 	DO $provision$
+	DECLARE
+		obj RECORD;
+		is_super BOOLEAN;
+		has_math_admin BOOLEAN;
+		has_ro_admin BOOLEAN;
 	BEGIN
 		IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'ctd_ingestor') THEN
 			EXECUTE 'CREATE ROLE ctd_ingestor NOSUPERUSER NOCREATEDB NOCREATEROLE LOGIN PASSWORD ' || quote_literal(%[1]s);
@@ -967,6 +1015,60 @@ func buildProvisionRolesSQL(mathSchema, ingestVerifier, readOnlyVerifier string)
 		ELSE
 			EXECUTE 'ALTER ROLE pigeoncare_ro WITH LOGIN PASSWORD ' || quote_literal(%[2]s);
 		END IF;
+		IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'usr_pigeonmath') THEN
+			EXECUTE 'CREATE ROLE usr_pigeonmath NOSUPERUSER NOCREATEDB NOCREATEROLE LOGIN PASSWORD ' || quote_literal(%[3]s);
+		ELSE
+			EXECUTE 'ALTER ROLE usr_pigeonmath WITH LOGIN PASSWORD ' || quote_literal(%[3]s);
+		END IF;
+
+		SELECT rolsuper INTO is_super FROM pg_roles WHERE rolname = CURRENT_USER;
+		IF NOT COALESCE(is_super, false) THEN
+			SELECT EXISTS (
+				SELECT 1
+				FROM pg_catalog.pg_auth_members m
+				JOIN pg_catalog.pg_roles r ON r.oid = m.roleid
+				JOIN pg_catalog.pg_roles u ON u.oid = m.member
+				WHERE r.rolname = 'usr_pigeonmath'
+				  AND u.rolname = CURRENT_USER
+				  AND m.admin_option
+			) INTO has_math_admin;
+			IF has_math_admin AND CURRENT_USER <> 'usr_pigeonmath' THEN
+				EXECUTE format('GRANT usr_pigeonmath TO %%I WITH INHERIT TRUE, SET TRUE', CURRENT_USER);
+			END IF;
+
+			SELECT EXISTS (
+				SELECT 1
+				FROM pg_catalog.pg_auth_members m
+				JOIN pg_catalog.pg_roles r ON r.oid = m.roleid
+				JOIN pg_catalog.pg_roles u ON u.oid = m.member
+				WHERE r.rolname = 'pigeoncare_ro'
+				  AND u.rolname = CURRENT_USER
+				  AND m.admin_option
+			) INTO has_ro_admin;
+			IF has_ro_admin AND CURRENT_USER <> 'pigeoncare_ro' THEN
+				EXECUTE format('GRANT pigeoncare_ro TO %%I WITH INHERIT TRUE, SET TRUE', CURRENT_USER);
+			END IF;
+		END IF;
+
+		EXECUTE format('ALTER SCHEMA %%I OWNER TO usr_pigeonmath', %[4]s);
+		FOR obj IN
+			SELECT c.relkind, c.relname
+			FROM pg_catalog.pg_class c
+			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = %[4]s
+			  AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
+			  AND pg_catalog.pg_get_userbyid(c.relowner) <> 'usr_pigeonmath'
+		LOOP
+			IF obj.relkind = 'v' THEN
+				EXECUTE format('ALTER VIEW %%I.%%I OWNER TO usr_pigeonmath', %[4]s, obj.relname);
+			ELSIF obj.relkind = 'm' THEN
+				EXECUTE format('ALTER MATERIALIZED VIEW %%I.%%I OWNER TO usr_pigeonmath', %[4]s, obj.relname);
+			ELSIF obj.relkind = 'S' THEN
+				EXECUTE format('ALTER SEQUENCE %%I.%%I OWNER TO usr_pigeonmath', %[4]s, obj.relname);
+			ELSE
+				EXECUTE format('ALTER TABLE %%I.%%I OWNER TO usr_pigeonmath', %[4]s, obj.relname);
+			END IF;
+		END LOOP;
 	END
 	$provision$;
 
@@ -981,15 +1083,34 @@ func buildProvisionRolesSQL(mathSchema, ingestVerifier, readOnlyVerifier string)
 	GRANT SELECT ON ALL TABLES IN SCHEMA public TO pigeoncare_ro;
 	ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO pigeoncare_ro;
 
-	GRANT USAGE, CREATE ON SCHEMA %[3]s TO pigeoncare_ro;
-	GRANT SELECT, INSERT, UPDATE, DELETE ON %[3]s.pmv_catalog TO pigeoncare_ro;
-	`, escapeLit(ingestVerifier), escapeLit(readOnlyVerifier), mathSchema)
+	REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public FROM usr_pigeonmath;
+	REVOKE CREATE ON SCHEMA public FROM usr_pigeonmath;
+	GRANT USAGE ON SCHEMA public TO usr_pigeonmath;
+	GRANT SELECT ON ALL TABLES IN SCHEMA public TO usr_pigeonmath;
+	ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO usr_pigeonmath;
+
+	GRANT USAGE, CREATE ON SCHEMA %[5]s TO pigeoncare_ro;
+	GRANT SELECT, INSERT, UPDATE, DELETE ON %[5]s.pmv_catalog TO pigeoncare_ro;
+	GRANT SELECT ON ALL TABLES IN SCHEMA %[5]s TO pigeoncare_ro;
+	ALTER DEFAULT PRIVILEGES FOR ROLE usr_pigeonmath IN SCHEMA %[5]s GRANT SELECT ON TABLES TO pigeoncare_ro;
+	DO $provision_defaults$
+	DECLARE
+		is_super BOOLEAN;
+	BEGIN
+		SELECT rolsuper INTO is_super FROM pg_roles WHERE rolname = CURRENT_USER;
+		IF COALESCE(is_super, false) OR pg_has_role(CURRENT_USER, 'pigeoncare_ro', 'SET') THEN
+			EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE pigeoncare_ro IN SCHEMA %%I GRANT SELECT ON TABLES TO usr_pigeonmath', %[4]s);
+		END IF;
+	END
+	$provision_defaults$;
+	`, escapeLit(ingestVerifier), escapeLit(readOnlyVerifier), escapeLit(mathVerifier), escapeLit(mathSchema), mathSchema)
 }
 
 // ProvisionRoles idempotently configures least-privilege PostgreSQL roles:
 // - `ctd_ingestor`: Write/COPY access for PigeonCoop ingestion.
 // - `pigeoncare_ro`: Strictly Read-Only on `public.*` + isolated view creation in `pigeonmath`.
-func (s *PostgresStore) ProvisionRoles(ctx context.Context, ingestPassword, readOnlyPassword string) error {
+// - `usr_pigeonmath`: Strictly Read-Only on `public.*` + full ownership over `pigeonmath` schema.
+func (s *PostgresStore) ProvisionRoles(ctx context.Context, ingestPassword, readOnlyPassword, mathPassword string) error {
 	if err := ValidateSchemaIdentifier(s.mathSchema); err != nil {
 		return err
 	}
@@ -998,7 +1119,7 @@ func (s *PostgresStore) ProvisionRoles(ctx context.Context, ingestPassword, read
 		host = s.pool.Config().ConnConfig.Host
 	}
 	var err error
-	ingestPassword, readOnlyPassword, err = validateProvisionRolePasswords(host, ingestPassword, readOnlyPassword)
+	ingestPassword, readOnlyPassword, mathPassword, err = validateProvisionRolePasswords(host, ingestPassword, readOnlyPassword, mathPassword)
 	if err != nil {
 		return err
 	}
@@ -1010,8 +1131,12 @@ func (s *PostgresStore) ProvisionRoles(ctx context.Context, ingestPassword, read
 	if err != nil {
 		return fmt.Errorf("build pigeoncare_ro verifier: %w", err)
 	}
+	mathVerifier, err := buildSCRAMSHA256Verifier(mathPassword)
+	if err != nil {
+		return fmt.Errorf("build usr_pigeonmath verifier: %w", err)
+	}
 
-	sql := buildProvisionRolesSQL(s.mathSchema, ingestVerifier, readOnlyVerifier)
+	sql := buildProvisionRolesSQL(s.mathSchema, ingestVerifier, readOnlyVerifier, mathVerifier)
 	_, err = s.pool.Exec(ctx, sql)
 	return err
 }

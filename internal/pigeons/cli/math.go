@@ -38,7 +38,7 @@ var mathListCmd = &cobra.Command{
 		cfg := state.wsCfg
 		out := cmd.OutOrStdout()
 
-		store, err := openReadOnlyStoreForConfig(ctx, cfg, strings.ToLower(cfg.Brand.MathName))
+		store, err := openMathStoreForConfig(ctx, cfg, strings.ToLower(cfg.Brand.MathName))
 		if err != nil {
 			return err
 		}
@@ -82,7 +82,7 @@ var mathInspectCmd = &cobra.Command{
 		cfg := state.wsCfg
 		out := cmd.OutOrStdout()
 
-		store, err := openReadOnlyStoreForConfig(ctx, cfg, strings.ToLower(cfg.Brand.MathName))
+		store, err := openMathStoreForConfig(ctx, cfg, strings.ToLower(cfg.Brand.MathName))
 		if err != nil {
 			return err
 		}
@@ -129,7 +129,7 @@ var mathCreateCmd = &cobra.Command{
 		cfg := state.wsCfg
 		noOptimize, _ := cmd.Flags().GetBool("no-optimize")
 
-		store, err := openReadOnlyStoreForConfig(ctx, cfg, strings.ToLower(cfg.Brand.MathName))
+		store, err := openMathStoreForConfig(ctx, cfg, strings.ToLower(cfg.Brand.MathName))
 		if err != nil {
 			return err
 		}

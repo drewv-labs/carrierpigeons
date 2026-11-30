@@ -41,6 +41,7 @@ type Options struct {
 	ProvisionRoles   bool
 	IngestPassword   string
 	ReadOnlyPassword string
+	MathPassword     string
 	ExtraObservers   []observer.Observer
 	ExtraRunners     []runner.Runner
 }
@@ -333,10 +334,10 @@ func (s *Server) Start(ctx context.Context) error {
 	}
 
 	if s.opts.ProvisionRoles {
-		if err := activeStore.ProvisionRoles(bootCtx, s.opts.IngestPassword, s.opts.ReadOnlyPassword); err != nil {
+		if err := activeStore.ProvisionRoles(bootCtx, s.opts.IngestPassword, s.opts.ReadOnlyPassword, s.opts.MathPassword); err != nil {
 			return fmt.Errorf("provision PostgreSQL roles: %w", err)
 		}
-		log.Printf("[%s] Provisioned least-privilege roles (ctd_ingestor, pigeoncare_ro).", s.cfg.Brand.CoopName)
+		log.Printf("[%s] Provisioned least-privilege roles (ctd_ingestor, pigeoncare_ro, usr_pigeonmath).", s.cfg.Brand.CoopName)
 	}
 
 	// 2. Start embedded pure-Go MQTT broker (unless external broker mode is selected)

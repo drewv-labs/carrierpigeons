@@ -19,7 +19,7 @@ func main() {
 		meshName       = flag.String("mesh-name", "", "Override MNS mesh name (RFC 1123 lowercase kebab-case)")
 		brokerMode     = flag.String("mqtt-mode", "", "Override MQTT mode ('embedded' or 'external')")
 		dbURL          = flag.String("db-url", "", "Override PostgreSQL connection URL")
-		provisionRoles = flag.Bool("provision-roles", false, "Provision ctd_ingestor & pigeoncare_ro PostgreSQL roles on startup")
+		provisionRoles = flag.Bool("provision-roles", false, "Provision ctd_ingestor, pigeoncare_ro, & usr_pigeonmath PostgreSQL roles on startup")
 	)
 	flag.Parse()
 

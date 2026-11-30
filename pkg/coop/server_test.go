@@ -57,7 +57,7 @@ func (m *mockBaseDB) EnsureSchema(_ context.Context) error {
 	return nil
 }
 
-func (m *mockBaseDB) ProvisionRoles(_ context.Context, _, _ string) error {
+func (m *mockBaseDB) ProvisionRoles(_ context.Context, _, _, _ string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.provisionErr

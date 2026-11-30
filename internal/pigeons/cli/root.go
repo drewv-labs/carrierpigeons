@@ -401,6 +401,18 @@ func openReadOnlyStoreForConfig(ctx context.Context, cfg config.WorkstationConfi
 	})
 }
 
+func openMathStoreForConfig(ctx context.Context, cfg config.WorkstationConfig, actor string) (*db.ReadOnlyAgentStore, error) {
+	dsn := strings.TrimSpace(cfg.MathDatabaseURL)
+	if dsn == "" {
+		return openReadOnlyStoreForConfig(ctx, cfg, actor)
+	}
+	return db.NewReadOnlyAgentStore(ctx, dsn, actor, db.ReadOnlyOptions{
+		AllowSuperuser: cfg.AllowSuperuserReadOnly,
+		MathSchema:     cfg.Brand.MathSchema,
+		EnvPrefix:      cfg.Brand.EnvPrefix,
+	})
+}
+
 func openReadStoreForConfig(ctx context.Context, cfg config.WorkstationConfig, actor string) (db.AgentSafeDB, error) {
 	if strings.TrimSpace(cfg.ReadOnlyDatabaseURL) != "" {
 		return openReadOnlyStoreForConfig(ctx, cfg, actor)

@@ -93,7 +93,7 @@ Transitioning beyond passive logging, CarrierPigeons pairs continuous hardware o
   ```sh
   pigeons coop status          # Verify MNS identity, MQTT broker, CTD Ledger, and PMV counts
   pigeons coop migrate         # Idempotently apply CTD Ledger, MNS, Node, Trace, and PigeonMath schemas
-  pigeons coop provision-roles # Provision least-privilege ctd_ingestor and pigeoncare_ro RBAC roles
+  pigeons coop provision-roles # Provision least-privilege ctd_ingestor, pigeoncare_ro, and usr_pigeonmath RBAC roles
   pigeons coop activity        # Audit CTD Ledger write/update actor attribution
   pigeons coop prune --older-than 720h --batch-size 5000
   ```
@@ -108,7 +108,7 @@ Transitioning beyond passive logging, CarrierPigeons pairs continuous hardware o
 
 📐 **PigeonMath (`internal/pigeonmath`) — Analytics TUI & Certified `pmv_*` View Engine**
 * **`btop`-Inspired TUI Telemetry Graphs:** Auto-refreshing 1-minute aggregated time-series plots tracking `#nodes` (`Total`, `Live`, `Quiet`) and `#CTD/min` (`Observer`, `Runner`, `Tracer`).
-* **Certified View Propagation (`pigeonmath.pmv_*`):** Caches raw SQL intent in `pigeonmath.pmv_catalog` (preserving backtest ground truth across LLM context flushes), tunes SQL via `PigeonCare`, validates read-only planner execution (`EXPLAIN`), materializes `pigeonmath.pmv_<view_name>`, and certifies output integrity.
+* **Certified & Ad-Hoc View Propagation (`usr_pigeonmath` / `pigeonmath.*`):** Dedicated `usr_pigeonmath` PostgreSQL role enforces strictly read-only access on `public.*` CTD Ledger tables while holding full ownership over the `pigeonmath` schema for ad-hoc analytical views and certified `pigeonmath.pmv_*` views (`pigeonmath.pmv_catalog` caches raw SQL intent, tunes via `PigeonCare`, validates via `EXPLAIN`, materializes, and certifies output integrity).
 
 🩺 **PigeonCare & PigeonMCP (`cmd/pigeonmcp` / `pkg/mcpserver`) — Read-Only AI Diagnostics**
 * **Hard Read-Only CTD Ledger Invariant:** `PigeonCare` and `PigeonMCP` connect through `db.AgentSafeDB` (`READ ONLY` PostgreSQL transactions + `pigeoncare_ro` RBAC role). Under no circumstances can an LLM agent write to or mutate public CTD Ledger tables; analytical output is strictly isolated to `pigeonmath.pmv_*` views.

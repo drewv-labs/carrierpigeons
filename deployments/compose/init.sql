@@ -95,10 +95,11 @@ CREATE TABLE IF NOT EXISTS pigeonmath.pmv_catalog (
 -- Least-Privilege Role Separation:
 -- 1) ctd_ingestor: PigeonCoop COPY/INSERT ingestion role (NOSUPERUSER)
 -- 2) pigeoncare_ro: Read-Only on public CTD Ledger + isolated view management in pigeonmath (NOSUPERUSER)
+-- 3) usr_pigeonmath: Read-Only on public CTD Ledger + full ownership over pigeonmath schema (NOSUPERUSER)
 --
 -- WARNING (DEV-ONLY CREDENTIALS): The hardcoded passwords below ('ctd_ingest_password',
--- 'pigeoncare_readonly') are strictly for local loopback development. For any non-loopback
--- or production deployment, rotate these credentials immediately via:
+-- 'pigeoncare_readonly', 'pigeonmath_dev_password') are strictly for local loopback development.
+-- For any non-loopback or production deployment, rotate these credentials immediately via:
 --   pigeons coop provision-roles
 DO $$
 BEGIN
@@ -107,6 +108,9 @@ BEGIN
 	END IF;
 	IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pigeoncare_ro') THEN
 		CREATE ROLE pigeoncare_ro NOSUPERUSER NOCREATEDB NOCREATEROLE LOGIN PASSWORD 'pigeoncare_readonly';
+	END IF;
+	IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'usr_pigeonmath') THEN
+		CREATE ROLE usr_pigeonmath NOSUPERUSER NOCREATEDB NOCREATEROLE LOGIN PASSWORD 'pigeonmath_dev_password';
 	END IF;
 END
 $$;
@@ -122,5 +126,17 @@ GRANT USAGE ON SCHEMA public TO pigeoncare_ro;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO pigeoncare_ro;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO pigeoncare_ro;
 
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public FROM usr_pigeonmath;
+REVOKE CREATE ON SCHEMA public FROM usr_pigeonmath;
+GRANT USAGE ON SCHEMA public TO usr_pigeonmath;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO usr_pigeonmath;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO usr_pigeonmath;
+
+ALTER SCHEMA pigeonmath OWNER TO usr_pigeonmath;
+ALTER TABLE pigeonmath.pmv_catalog OWNER TO usr_pigeonmath;
+
 GRANT USAGE, CREATE ON SCHEMA pigeonmath TO pigeoncare_ro;
 GRANT SELECT, INSERT, UPDATE, DELETE ON pigeonmath.pmv_catalog TO pigeoncare_ro;
+GRANT SELECT ON ALL TABLES IN SCHEMA pigeonmath TO pigeoncare_ro;
+ALTER DEFAULT PRIVILEGES FOR ROLE usr_pigeonmath IN SCHEMA pigeonmath GRANT SELECT ON TABLES TO pigeoncare_ro;
+ALTER DEFAULT PRIVILEGES FOR ROLE pigeoncare_ro IN SCHEMA pigeonmath GRANT SELECT ON TABLES TO usr_pigeonmath;

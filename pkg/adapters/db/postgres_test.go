@@ -164,19 +164,27 @@ func TestValidateSchemaIdentifierAndProvisionRolePasswordsAndBisectGuard(t *test
 	}
 
 	// ProvisionRoles allows defaults on loopback, rejects empty/default on remote hosts.
-	if _, _, err := validateProvisionRolePasswords("127.0.0.1", "", ""); err != nil {
+	if ing, ro, mathPW, err := validateProvisionRolePasswords("127.0.0.1", "", "", ""); err != nil {
 		t.Fatalf("expected loopback defaults to be allowed, got %v", err)
+	} else if ing != "ctd_ingest_password" || ro != "pigeoncare_readonly" || mathPW != "pigeonmath_dev_password" {
+		t.Fatalf("unexpected loopback defaults: ing=%q ro=%q math=%q", ing, ro, mathPW)
 	}
-	if _, _, err := validateProvisionRolePasswords("192.0.2.20", "", "strong_ro_pw"); err == nil {
+	if _, _, _, err := validateProvisionRolePasswords("192.0.2.20", "", "strong_ro_pw", "strong_math_pw"); err == nil {
 		t.Fatal("expected empty ingest password on remote host to fail")
 	}
-	if _, _, err := validateProvisionRolePasswords("192.0.2.20", "ctd_ingest_password", "strong_ro_pw"); err == nil {
+	if _, _, _, err := validateProvisionRolePasswords("192.0.2.20", "ctd_ingest_password", "strong_ro_pw", "strong_math_pw"); err == nil {
 		t.Fatal("expected default ingest password on remote host to fail")
 	}
-	if _, _, err := validateProvisionRolePasswords("192.0.2.20", "strong_ing_pw", "pigeoncare_readonly"); err == nil {
+	if _, _, _, err := validateProvisionRolePasswords("192.0.2.20", "strong_ing_pw", "pigeoncare_readonly", "strong_math_pw"); err == nil {
 		t.Fatal("expected default readonly password on remote host to fail")
 	}
-	if _, _, err := validateProvisionRolePasswords("192.0.2.20", "strong_ing_pw", "strong_ro_pw"); err != nil {
+	if _, _, _, err := validateProvisionRolePasswords("192.0.2.20", "strong_ing_pw", "strong_ro_pw", ""); err == nil {
+		t.Fatal("expected empty math password on remote host to fail")
+	}
+	if _, _, _, err := validateProvisionRolePasswords("192.0.2.20", "strong_ing_pw", "strong_ro_pw", "pigeonmath_dev_password"); err == nil {
+		t.Fatal("expected default math password on remote host to fail")
+	}
+	if _, _, _, err := validateProvisionRolePasswords("192.0.2.20", "strong_ing_pw", "strong_ro_pw", "strong_math_pw"); err != nil {
 		t.Fatalf("expected rotated passwords on remote host to succeed, got %v", err)
 	}
 
@@ -201,6 +209,18 @@ func TestDeriveReadOnlyURLFromAdmin(t *testing.T) {
 	roURL := DeriveReadOnlyURLFromAdmin("postgres://ctd_ingestor:ingestor_pw@127.0.0.1:5432/edge_ledger?sslmode=disable", "ro_secret")
 	if roURL != "postgres://pigeoncare_ro:ro_secret@127.0.0.1:5432/edge_ledger?sslmode=disable" {
 		t.Fatalf("unexpected derived URL: %q", roURL)
+	}
+}
+
+func TestDeriveMathURLFromAdmin(t *testing.T) {
+	mathURL := DeriveMathURLFromAdmin("postgres://pigeoncoop_admin:admin_pw@127.0.0.1:5432/edge_ledger?sslmode=disable", "math_secret")
+	if mathURL != "postgres://usr_pigeonmath:math_secret@127.0.0.1:5432/edge_ledger?sslmode=disable" {
+		t.Fatalf("unexpected derived math URL: %q", mathURL)
+	}
+	t.Setenv("USR_PIGEONMATH_PASSWORD", "env_math_pw")
+	mathEnvURL := DeriveMathURLFromAdmin("postgres://pigeoncoop_admin:admin_pw@127.0.0.1:5432/edge_ledger", "")
+	if mathEnvURL != "postgres://usr_pigeonmath:env_math_pw@127.0.0.1:5432/edge_ledger" {
+		t.Fatalf("unexpected env-derived math URL: %q", mathEnvURL)
 	}
 }
 
@@ -293,20 +313,36 @@ func TestBuildSCRAMSHA256VerifierRFC7677TestVector(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildSCRAMSHA256Verifier readonly failed: %v", err)
 	}
+	mathVerifier, err := buildSCRAMSHA256Verifier("math_secret_value")
+	if err != nil {
+		t.Fatalf("buildSCRAMSHA256Verifier math failed: %v", err)
+	}
 
-	ddl := buildProvisionRolesSQL("pigeonmath", v1, roVerifier)
-	if strings.Contains(ddl, "ingest_secret_value") || strings.Contains(ddl, "readonly_secret_value") {
+	ddl := buildProvisionRolesSQL("pigeonmath", v1, roVerifier, mathVerifier)
+	if strings.Contains(ddl, "ingest_secret_value") || strings.Contains(ddl, "readonly_secret_value") || strings.Contains(ddl, "math_secret_value") {
 		t.Fatal("ProvisionRoles DDL must never contain plaintext role passwords")
 	}
-	if !strings.Contains(ddl, v1) || !strings.Contains(ddl, roVerifier) {
-		t.Fatal("ProvisionRoles DDL must embed SCRAM-SHA-256 verifiers")
+	if !strings.Contains(ddl, v1) || !strings.Contains(ddl, roVerifier) || !strings.Contains(ddl, mathVerifier) {
+		t.Fatal("ProvisionRoles DDL must embed SCRAM-SHA-256 verifiers for all roles")
 	}
 	if !strings.Contains(ddl, "DO $provision$") || !strings.Contains(ddl, "$provision$;") {
 		t.Fatal("ProvisionRoles DDL must use named dollar tag $provision$")
 	}
-	if !strings.Contains(ddl, "REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public FROM PUBLIC, pigeoncare_ro;") ||
-		!strings.Contains(ddl, "REVOKE CREATE ON SCHEMA public FROM PUBLIC, pigeoncare_ro;") {
-		t.Fatal("ProvisionRoles DDL must revoke write/CREATE privileges from both PUBLIC and pigeoncare_ro")
+	for _, frag := range []string{
+		"REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public FROM PUBLIC, pigeoncare_ro;",
+		"REVOKE CREATE ON SCHEMA public FROM PUBLIC, pigeoncare_ro;",
+		"REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public FROM usr_pigeonmath;",
+		"REVOKE CREATE ON SCHEMA public FROM usr_pigeonmath;",
+		"GRANT USAGE ON SCHEMA public TO usr_pigeonmath;",
+		"GRANT SELECT ON ALL TABLES IN SCHEMA public TO usr_pigeonmath;",
+		"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO usr_pigeonmath;",
+		"ALTER SCHEMA %I OWNER TO usr_pigeonmath",
+		"GRANT SELECT ON ALL TABLES IN SCHEMA pigeonmath TO pigeoncare_ro;",
+		"ALTER DEFAULT PRIVILEGES FOR ROLE usr_pigeonmath IN SCHEMA pigeonmath GRANT SELECT ON TABLES TO pigeoncare_ro;",
+	} {
+		if !strings.Contains(ddl, frag) {
+			t.Fatalf("ProvisionRoles DDL missing %q", frag)
+		}
 	}
 }
 
@@ -409,6 +445,11 @@ func TestEnsureSchemaAndCopyBatchSQLHygiene(t *testing.T) {
 		"WHERE pillar = 'runner' AND component IN ('runner:PauseRnr', 'runner:pause', 'runner:pausernr');",
 		"REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public FROM PUBLIC, pigeoncare_ro;",
 		"REVOKE CREATE ON SCHEMA public FROM PUBLIC, pigeoncare_ro;",
+		"REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON ALL TABLES IN SCHEMA public FROM usr_pigeonmath;",
+		"REVOKE CREATE ON SCHEMA public FROM usr_pigeonmath;",
+		"GRANT SELECT ON ALL TABLES IN SCHEMA public TO usr_pigeonmath;",
+		"ALTER SCHEMA pigeonmath OWNER TO usr_pigeonmath;",
+		"ALTER TABLE pigeonmath.pmv_catalog OWNER TO usr_pigeonmath;",
 	}
 	for _, frag := range requiredInitFragments {
 		if !strings.Contains(initSQL, frag) {

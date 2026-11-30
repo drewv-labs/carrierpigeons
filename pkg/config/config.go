@@ -193,7 +193,7 @@ func (c CoopConfig) ParsedPollInterval() time.Duration {
 
 func isKnownDefaultDBPassword(pw string) bool {
 	switch pw {
-	case "ctd_dev_password", "ctd_ingest_password", "pigeoncare_readonly":
+	case "ctd_dev_password", "ctd_ingest_password", "pigeoncare_readonly", "pigeonmath_dev_password":
 		return true
 	default:
 		return false
@@ -428,6 +428,7 @@ type MeshProfileConfig struct {
 	MQTT                   EdgeMQTTConfig       `toml:"mqtt,omitempty"`
 	DatabaseURL            string               `toml:"database_url,omitempty"`
 	ReadOnlyDatabaseURL    string               `toml:"readonly_database_url,omitempty"`
+	MathDatabaseURL        string               `toml:"math_database_url,omitempty"`
 	AllowSuperuserReadOnly *bool                `toml:"allow_superuser_readonly,omitempty"`
 	MCPAuthToken           string               `toml:"mcp_auth_token,omitempty"`
 	Operator               string               `toml:"operator,omitempty"`
@@ -442,6 +443,7 @@ type MeshProfilePatch struct {
 	BrokerURL             *string
 	DatabaseURL           *string
 	ReadOnlyDatabaseURL   *string
+	MathDatabaseURL       *string
 	MQTTUsername          *string
 	MQTTPassword          *string
 	TLSCAFile             *string
@@ -456,6 +458,7 @@ func (p MeshProfilePatch) IsEmpty() bool {
 	return p.BrokerURL == nil &&
 		p.DatabaseURL == nil &&
 		p.ReadOnlyDatabaseURL == nil &&
+		p.MathDatabaseURL == nil &&
 		p.MQTTUsername == nil &&
 		p.MQTTPassword == nil &&
 		p.TLSCAFile == nil &&
@@ -477,9 +480,15 @@ func (p MeshProfilePatch) Apply(dst MeshProfileConfig) MeshProfileConfig {
 		if p.ReadOnlyDatabaseURL == nil {
 			dst.ReadOnlyDatabaseURL = ""
 		}
+		if p.MathDatabaseURL == nil {
+			dst.MathDatabaseURL = ""
+		}
 	}
 	if p.ReadOnlyDatabaseURL != nil {
 		dst.ReadOnlyDatabaseURL = strings.TrimSpace(*p.ReadOnlyDatabaseURL)
+	}
+	if p.MathDatabaseURL != nil {
+		dst.MathDatabaseURL = strings.TrimSpace(*p.MathDatabaseURL)
 	}
 	if p.MQTTUsername != nil {
 		u := strings.TrimSpace(*p.MQTTUsername)
@@ -532,6 +541,7 @@ type WorkstationConfig struct {
 	MQTT                   EdgeMQTTConfig               `toml:"mqtt"`
 	DatabaseURL            string                       `toml:"database_url"`
 	ReadOnlyDatabaseURL    string                       `toml:"readonly_database_url"`
+	MathDatabaseURL        string                       `toml:"math_database_url"`
 	AllowSuperuserReadOnly bool                         `toml:"allow_superuser_readonly"`
 	MCPAuthToken           string                       `toml:"mcp_auth_token"`
 	Operator               string                       `toml:"operator"`
@@ -637,7 +647,8 @@ func ApplyMeshProfile(base WorkstationConfig, meshName string, p MeshProfileConf
 
 	overridesEndpoint := strings.TrimSpace(p.BrokerURL) != "" ||
 		strings.TrimSpace(p.DatabaseURL) != "" ||
-		strings.TrimSpace(p.ReadOnlyDatabaseURL) != ""
+		strings.TrimSpace(p.ReadOnlyDatabaseURL) != "" ||
+		strings.TrimSpace(p.MathDatabaseURL) != ""
 	if overridesEndpoint {
 		out.BrokerURL = ""
 		out.MQTTUsername = ""
@@ -649,6 +660,7 @@ func ApplyMeshProfile(base WorkstationConfig, meshName string, p MeshProfileConf
 		out.MQTT = EdgeMQTTConfig{}
 		out.DatabaseURL = ""
 		out.ReadOnlyDatabaseURL = ""
+		out.MathDatabaseURL = ""
 		out.AllowSuperuserReadOnly = false
 		out.MCPAuthToken = ""
 		out.Permissions = PermissionConfig{Mode: "default"}
@@ -720,6 +732,11 @@ func ApplyMeshProfile(base WorkstationConfig, meshName string, p MeshProfileConf
 		out.ReadOnlyDatabaseURL = v
 	} else if dbChanged {
 		out.ReadOnlyDatabaseURL = deriveReadOnlyURL(out.DatabaseURL)
+	}
+	if v := strings.TrimSpace(p.MathDatabaseURL); v != "" {
+		out.MathDatabaseURL = v
+	} else if dbChanged {
+		out.MathDatabaseURL = deriveMathURL(out.DatabaseURL)
 	}
 
 	if p.AllowSuperuserReadOnly != nil {
@@ -855,6 +872,7 @@ func DefaultWorkstationConfig() WorkstationConfig {
 		BrokerURL:           "tcp://127.0.0.1:1883",
 		DatabaseURL:         DefaultPostgresURL,
 		ReadOnlyDatabaseURL: "",
+		MathDatabaseURL:     "",
 		Operator:            defaultOperator(),
 		LLM: WorkstationLLMConfig{
 			Provider: "ollama",
@@ -1466,6 +1484,12 @@ func ResolveWorkstationRODBURLEnv(brandPrefix string) string {
 	return PrefixedEnv(brandPrefix, "RO_DB_URL", "PIGEONS_RO_DB_URL", "PIGEONCARE_DB_URL", "PIGEONMCP_DB_URL")
 }
 
+// ResolveWorkstationMathDBURLEnv returns the first non-empty PigeonMath database URL environment override
+// for brandPrefix (`<BRAND>_MATH_DB_URL`, `PIGEONS_MATH_DB_URL`, `PIGEONMATH_DB_URL`).
+func ResolveWorkstationMathDBURLEnv(brandPrefix string) string {
+	return PrefixedEnv(brandPrefix, "MATH_DB_URL", "PIGEONS_MATH_DB_URL", "PIGEONMATH_DB_URL")
+}
+
 func isSensitiveQueryKey(key string) bool {
 	k := strings.ToLower(strings.TrimSpace(key))
 	switch k {
@@ -1751,6 +1775,73 @@ func deriveReadOnlyURL(baseDSN string) string {
 	return u.String()
 }
 
+// deriveMathURL derives a least-privilege `usr_pigeonmath` DSN from baseDSN.
+// For non-loopback hosts without an explicit USR_PIGEONMATH_PASSWORD / PIGEONMATH_PASSWORD,
+// it returns "" rather than silently injecting the default development password.
+func deriveMathURL(baseDSN string) string {
+	trimmed := strings.TrimSpace(baseDSN)
+	if trimmed == "" {
+		return ""
+	}
+	mathPW := strings.TrimSpace(os.Getenv("USR_PIGEONMATH_PASSWORD"))
+	if mathPW == "" {
+		mathPW = strings.TrimSpace(os.Getenv("PIGEONMATH_PASSWORD"))
+	}
+	if !isURLHostLoopback(trimmed) && mathPW == "" {
+		return ""
+	}
+	if u, err := url.Parse(trimmed); err == nil && u.Scheme != "" {
+		derived := db.DeriveMathURLFromAdmin(trimmed, mathPW)
+		du, dErr := url.Parse(derived)
+		if dErr != nil {
+			return derived
+		}
+		du.RawQuery = stripCredentialQueryKeys(du.RawQuery)
+		return du.String()
+	}
+	kv := parseLibpqKeywordValue(trimmed)
+	host := ""
+	var port uint16 = 5432
+	dbname := ""
+	if pgCfg, err := pgxpool.ParseConfig(trimmed); err == nil && pgCfg.ConnConfig != nil {
+		host = strings.TrimSpace(pgCfg.ConnConfig.Host)
+		if pgCfg.ConnConfig.Port != 0 {
+			port = pgCfg.ConnConfig.Port
+		}
+		dbname = pgCfg.ConnConfig.Database
+	} else {
+		host = strings.TrimSpace(kv["host"])
+		if p, pErr := strconv.ParseUint(strings.TrimSpace(kv["port"]), 10, 16); pErr == nil && p > 0 {
+			port = uint16(p)
+		}
+		dbname = strings.TrimSpace(kv["dbname"])
+	}
+	if host == "" || strings.HasPrefix(host, "/") {
+		return ""
+	}
+	if mathPW == "" {
+		mathPW = "pigeonmath_dev_password"
+	}
+	u := &url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword("usr_pigeonmath", mathPW),
+		Host:   net.JoinHostPort(host, strconv.Itoa(int(port))),
+	}
+	if dbname != "" {
+		u.Path = "/" + dbname
+	}
+	q := url.Values{}
+	for _, key := range []string{"sslmode", "sslrootcert", "sslcert", "sslkey", "sslsni", "sslnegotiation", "channel_binding"} {
+		if val := strings.TrimSpace(kv[key]); val != "" {
+			q.Set(key, val)
+		}
+	}
+	if len(q) > 0 {
+		u.RawQuery = encodeURIQuery(q)
+	}
+	return u.String()
+}
+
 func splitCSVTags(raw string) []string {
 	parts := strings.Split(raw, ",")
 	return core.NormalizeTags(parts)
@@ -2019,6 +2110,17 @@ func applyWorkstationEnvAndReadOnlyDerivation(cfg WorkstationConfig) (Workstatio
 		ro := strings.TrimSpace(cfg.ReadOnlyDatabaseURL)
 		if ro == "" || (isURLHostLoopback(ro) && !isURLHostLoopback(cfg.DatabaseURL)) || (dbFromEnv && !urlTargetsEqual(ro, cfg.DatabaseURL)) {
 			cfg.ReadOnlyDatabaseURL = deriveReadOnlyURL(cfg.DatabaseURL)
+		}
+	}
+	mathFromEnv := false
+	if v := ResolveWorkstationMathDBURLEnv(bp); v != "" {
+		cfg.MathDatabaseURL = v
+		mathFromEnv = true
+	}
+	if !mathFromEnv && strings.TrimSpace(cfg.DatabaseURL) != "" {
+		m := strings.TrimSpace(cfg.MathDatabaseURL)
+		if m == "" || (isURLHostLoopback(m) && !isURLHostLoopback(cfg.DatabaseURL)) || (dbFromEnv && !urlTargetsEqual(m, cfg.DatabaseURL)) {
+			cfg.MathDatabaseURL = deriveMathURL(cfg.DatabaseURL)
 		}
 	}
 	if v := prefixedEnv(bp, "ALLOW_SUPERUSER_RO", "PIGEONS_ALLOW_SUPERUSER_RO"); v != "" {

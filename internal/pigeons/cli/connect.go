@@ -107,6 +107,7 @@ func init() {
 	f.String("broker", "", "Register or update mesh MQTT broker URL (e.g. tcp://192.0.2.10:1883)")
 	f.String("db", "", "Register or update mesh PostgreSQL operator DSN")
 	f.String("ro-db", "", "Register or update mesh Read-Only PostgreSQL DSN")
+	f.String("math-db", "", "Register or update mesh PigeonMath PostgreSQL DSN (usr_pigeonmath)")
 	f.String("mqtt-user", "", "Register or update mesh MQTT username")
 	f.String("mqtt-pass", "", "Register or update mesh MQTT password")
 	f.String("tls-ca", "", "Register or update mesh MQTT TLS CA certificate path")
@@ -132,6 +133,10 @@ func buildConnectProfilePatch(cmd *cobra.Command) config.MeshProfilePatch {
 	if f.Changed("ro-db") {
 		v, _ := f.GetString("ro-db")
 		p.ReadOnlyDatabaseURL = &v
+	}
+	if f.Changed("math-db") {
+		v, _ := f.GetString("math-db")
+		p.MathDatabaseURL = &v
 	}
 	if f.Changed("mqtt-user") {
 		v, _ := f.GetString("mqtt-user")
