@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/drewv-labs/carrierpigeons/pkg/brand"
 	"github.com/drewv-labs/carrierpigeons/pkg/core"
@@ -34,6 +35,121 @@ type EmbeddedOptions struct {
 	TLSClientCAFile   string
 	RequireClientCert bool
 	TopicRoot         string
+}
+
+// safeNetListener adapts a net.Listener to mochi-mqtt's listeners.Listener
+// without calling mochi's Server.closeListenerClients -> Clients.GetByListener.
+// In mochi-mqtt v2.7.9, Clients.GetByListener acquires Clients.RLock and then
+// calls Clients.Len(), which recursively calls Clients.RLock(); if any client
+// concurrently connects or disconnects (calling Clients.Add/Clients.Delete ->
+// Clients.Lock()), Go's non-reentrant sync.RWMutex deadlocks permanently.
+//
+// safeNetListener instead closes the listening socket first, disconnects
+// registered clients via Clients.GetAll() (single non-recursive RLock), closes
+// any remaining accepted sockets (e.g., mid-handshake connections not yet in
+// Clients), and waits for all spawned connection goroutines before returning.
+type safeNetListener struct {
+	id       string
+	listener net.Listener
+	server   *mochi.Server
+	log      *slog.Logger
+
+	closing atomic.Bool
+	mu      sync.Mutex
+	closed  bool
+	conns   map[net.Conn]struct{}
+	connWg  sync.WaitGroup
+}
+
+func newSafeNetListener(id string, ln net.Listener, srv *mochi.Server) *safeNetListener {
+	return &safeNetListener{
+		id:       id,
+		listener: ln,
+		server:   srv,
+		conns:    make(map[net.Conn]struct{}),
+	}
+}
+
+func (l *safeNetListener) ID() string {
+	return l.id
+}
+
+func (l *safeNetListener) Address() string {
+	return l.listener.Addr().String()
+}
+
+func (l *safeNetListener) Protocol() string {
+	return l.listener.Addr().Network()
+}
+
+func (l *safeNetListener) Init(log *slog.Logger) error {
+	l.log = log
+	return nil
+}
+
+func (l *safeNetListener) Serve(establish listeners.EstablishFn) {
+	for {
+		conn, err := l.listener.Accept()
+		if err != nil {
+			return
+		}
+
+		l.mu.Lock()
+		if l.closed {
+			l.mu.Unlock()
+			_ = conn.Close()
+			return
+		}
+		l.conns[conn] = struct{}{}
+		l.connWg.Add(1)
+		l.mu.Unlock()
+
+		go func(c net.Conn) {
+			defer func() {
+				l.mu.Lock()
+				delete(l.conns, c)
+				l.mu.Unlock()
+				l.connWg.Done()
+			}()
+			if err := establish(l.id, c); err != nil && l.log != nil && !l.closing.Load() {
+				l.log.Warn("", "error", err)
+			}
+		}(conn)
+	}
+}
+
+func (l *safeNetListener) Close(_ listeners.CloseFn) {
+	l.closing.Store(true)
+
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		return
+	}
+	l.closed = true
+	activeConns := make([]net.Conn, 0, len(l.conns))
+	for c := range l.conns {
+		activeConns = append(activeConns, c)
+	}
+	l.mu.Unlock()
+
+	if l.listener != nil {
+		_ = l.listener.Close()
+	}
+
+	if l.server != nil {
+		for _, cl := range l.server.Clients.GetAll() {
+			if cl.Net.Listener == l.id && !cl.Closed() {
+				_ = l.server.DisconnectClient(cl, packets.ErrServerShuttingDown)
+			}
+		}
+	}
+
+	for _, c := range activeConns {
+		_ = c.Close()
+	}
+
+	l.connWg.Wait()
 }
 
 type perNodeAuthHook struct {
@@ -368,7 +484,7 @@ func startEmbeddedWithServe(opts EmbeddedOptions, serveFn func(*mochi.Server) er
 		return nil, fmt.Errorf("configure embedded MQTT auth hook: %w", err)
 	}
 
-	tcpListener := listeners.NewNet("coop-tcp", ln)
+	tcpListener := newSafeNetListener("coop-tcp", ln, srv)
 	if err := srv.AddListener(tcpListener); err != nil {
 		_ = ln.Close()
 		return nil, fmt.Errorf("attach embedded MQTT listener: %w", err)
