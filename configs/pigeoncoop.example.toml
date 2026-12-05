@@ -31,7 +31,7 @@ edge_username = ""
 edge_password = ""
 
 [database]
-url       = "postgres://ctd_ingestor:ctd_ingest_password@127.0.0.1:5432/edge_ledger"
+url       = "postgres://ctd_ingestor:ctd_ingest_password@127.0.0.1:5432/pigeons_ctd"
 max_conns = 24
 min_conns = 2
 

@@ -30,7 +30,7 @@ import (
 )
 
 // DefaultPostgresURL is the local development fallback DSN matching deployments/compose.
-const DefaultPostgresURL = "postgres://pigeoncoop_admin:ctd_dev_password@127.0.0.1:5432/edge_ledger"
+const DefaultPostgresURL = "postgres://pigeoncoop_admin:ctd_dev_password@127.0.0.1:5432/pigeons_ctd"
 
 const (
 	// DefaultReadOnlyMaxRows caps heap materialization for ad-hoc read-only agent/MCP queries.

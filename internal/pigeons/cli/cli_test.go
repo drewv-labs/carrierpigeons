@@ -240,7 +240,7 @@ broker_url = %q
 		"--config", wsPath,
 		"connect", "offline-lab",
 		"--broker", "tcp://192.0.2.99:1883",
-		"--db", "postgres://pigeoncoop_admin:secret@192.0.2.99:5432/edge_ledger",
+		"--db", "postgres://pigeoncoop_admin:secret@192.0.2.99:5432/pigeons_ctd",
 		"--no-verify",
 	)
 	if err != nil {
@@ -298,7 +298,7 @@ func publishRetainedMeshPayload(t *testing.T, brokerURL, topic string, payload [
 func TestConnectPartialVerifyAndBrandPrefixedDBEnv(t *testing.T) {
 	brokerCompute := startTestMeshBroker(t, "compute-mesh", "rv64-coop-compute")
 	deadDBAddr := closedLocalTCPAddr(t)
-	deadDBURL := fmt.Sprintf("postgres://operator:dbsecret@%s/edge_ledger", deadDBAddr)
+	deadDBURL := fmt.Sprintf("postgres://operator:dbsecret@%s/pigeons_ctd", deadDBAddr)
 
 	dir := t.TempDir()
 	t.Setenv("PIGEONS_CURRENT_MESH_FILE", filepath.Join(dir, "current_mesh"))
@@ -766,7 +766,7 @@ func TestContextAwareCommandsDoNotHoldTemplateMuAndUseLocalFlags(t *testing.T) {
 	}
 
 	brokerURL := startTestMeshBroker(t, "ctx-mesh", "rv64-coop-ctx")
-	deadDBURL := fmt.Sprintf("postgres://operator:secret@%s/edge_ledger", closedLocalTCPAddr(t))
+	deadDBURL := fmt.Sprintf("postgres://operator:secret@%s/pigeons_ctd", closedLocalTCPAddr(t))
 
 	dir := t.TempDir()
 	t.Setenv("ALPHA_CURRENT_MESH_FILE", filepath.Join(dir, "alpha_current_mesh"))
@@ -1125,7 +1125,7 @@ func TestConnectCLIFlagPrecedenceMNSConflictsAndTimestamps(t *testing.T) {
 	// 1. CLI patch flags override environment variables during live MNS probing.
 	envBroker := startTestMeshBroker(t, "wrong-env-mesh", "rv64-coop-env")
 	flagBroker := startTestMeshBroker(t, "flag-mesh", "rv64-coop-flag")
-	deadDBURL := fmt.Sprintf("postgres://operator:secret@%s/edge_ledger", closedLocalTCPAddr(t))
+	deadDBURL := fmt.Sprintf("postgres://operator:secret@%s/pigeons_ctd", closedLocalTCPAddr(t))
 
 	dir := t.TempDir()
 	t.Setenv("PIGEONS_CURRENT_MESH_FILE", filepath.Join(dir, "current_mesh"))
@@ -1155,16 +1155,16 @@ func TestConnectCLIFlagPrecedenceMNSConflictsAndTimestamps(t *testing.T) {
 	}
 
 	// Verify patch fields override env fields in applyMeshProfilePatchToWorkstationConfig.
-	flagDB := "postgres://admin:pw@192.0.2.55:5432/edge_ledger"
-	flagRODB := "postgres://ro:pw@192.0.2.56:5432/edge_ledger"
+	flagDB := "postgres://admin:pw@192.0.2.55:5432/pigeons_ctd"
+	flagRODB := "postgres://ro:pw@192.0.2.56:5432/pigeons_ctd"
 	flagUser := "flag-user"
 	flagPass := "flag-pass"
 	flagTopicRoot := "flagroot"
 	flagInsecure := true
 	envCfg := config.DefaultWorkstationConfig()
 	envCfg.BrokerURL = "tcp://192.0.2.1:1883"
-	envCfg.DatabaseURL = "postgres://env:pw@192.0.2.1:5432/edge_ledger"
-	envCfg.ReadOnlyDatabaseURL = "postgres://envro:pw@192.0.2.1:5432/edge_ledger"
+	envCfg.DatabaseURL = "postgres://env:pw@192.0.2.1:5432/pigeons_ctd"
+	envCfg.ReadOnlyDatabaseURL = "postgres://envro:pw@192.0.2.1:5432/pigeons_ctd"
 	envCfg.MQTTUsername = "env-user"
 	envCfg.MQTTPassword = "env-pass"
 	envCfg.Brand.TopicRoot = "envroot"
@@ -1199,7 +1199,7 @@ func TestConnectCLIFlagPrecedenceMNSConflictsAndTimestamps(t *testing.T) {
 	cfgBoth := config.DefaultWorkstationConfig()
 	cfgBoth.Brand.TopicRoot = "root-a"
 	cfgBoth.BrokerURL = "tcp://127.0.0.1:1883"
-	cfgBoth.DatabaseURL = "postgres://op:pw@127.0.0.1:5432/edge_ledger"
+	cfgBoth.DatabaseURL = "postgres://op:pw@127.0.0.1:5432/pigeons_ctd"
 	now := time.Now().UTC()
 
 	summary, err := verifyRemoteMeshIdentityWithProbers(
@@ -1331,8 +1331,8 @@ func TestReadOnlyStoreUsageAndCLICommandsPolish(t *testing.T) {
 	tomlContent := fmt.Sprintf(`operator = "operator"
 mesh_name = "ro-mesh"
 broker_url = "tcp://%s"
-database_url = "postgres://operator:pw@%s/edge_ledger"
-readonly_database_url = "postgres://pigeoncare_ro:pw@%s/edge_ledger"
+database_url = "postgres://operator:pw@%s/pigeons_ctd"
+readonly_database_url = "postgres://pigeoncare_ro:pw@%s/pigeons_ctd"
 `, closedLocalTCPAddr(t), opAddr, roAddr)
 	if err := os.WriteFile(wsPath, []byte(tomlContent), 0o600); err != nil {
 		t.Fatalf("write ro-test.toml: %v", err)
@@ -1360,7 +1360,7 @@ readonly_database_url = "postgres://pigeoncare_ro:pw@%s/edge_ledger"
 
 	opHits.Store(0)
 	fallbackCfg := config.DefaultWorkstationConfig()
-	fallbackCfg.DatabaseURL = "postgres://operator:pw@" + opAddr + "/edge_ledger"
+	fallbackCfg.DatabaseURL = "postgres://operator:pw@" + opAddr + "/pigeons_ctd"
 	fallbackCfg.ReadOnlyDatabaseURL = ""
 	if _, err := openReadStoreForConfig(context.Background(), fallbackCfg, "list"); err == nil {
 		t.Fatal("expected dial error on accept-and-close op listener")

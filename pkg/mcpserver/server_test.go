@@ -728,7 +728,7 @@ func TestMCPInputValidationNodeIDAndArtifactID(t *testing.T) {
 }
 
 func TestMCPSanitizedDBAndLLMErrors(t *testing.T) {
-	rawDBErr := errors.New(`connect postgres://pigeoncare_ro:topSecretDBPass@192.0.2.55:5432/edge_ledger?sslmode=require: dial tcp 192.0.2.55:5432: host=192.0.2.55 password=libpqSecretPW (SQLSTATE 28P01)`)
+	rawDBErr := errors.New(`connect postgres://pigeoncare_ro:topSecretDBPass@192.0.2.55:5432/pigeons_ctd?sslmode=require: dial tcp 192.0.2.55:5432: host=192.0.2.55 password=libpqSecretPW (SQLSTATE 28P01)`)
 	rawLLMErr := errors.New(`Claude HTTP 401: invalid x-api-key sk-ant-secret1234567890 Authorization: Bearer bearerSecretTok at https://user:llmSecretPass@llm.example.invalid/v1/messages`)
 
 	secretTokens := []string{

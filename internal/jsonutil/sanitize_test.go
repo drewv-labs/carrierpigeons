@@ -154,11 +154,11 @@ func TestSanitizeValueHandlesPointerMapAndSliceCycles(t *testing.T) {
 }
 
 func TestRedactErrorAndCredentials(t *testing.T) {
-	_, rawParseErr := url.Parse("postgres://ctd_admin:ultraSecretPW@192.0.2.10:badport/edge_ledger?token=tokSecret99")
+	_, rawParseErr := url.Parse("postgres://ctd_admin:ultraSecretPW@192.0.2.10:badport/pigeons_ctd?token=tokSecret99")
 	if rawParseErr == nil {
 		t.Fatal("expected url.Parse error for invalid port")
 	}
-	wrapped := fmt.Errorf("cannot parse `postgres://ctd_admin:ultraSecretPW@192.0.2.10:badport/edge_ledger?token=tokSecret99`: %w", rawParseErr)
+	wrapped := fmt.Errorf("cannot parse `postgres://ctd_admin:ultraSecretPW@192.0.2.10:badport/pigeons_ctd?token=tokSecret99`: %w", rawParseErr)
 
 	redacted := RedactError(wrapped)
 	if redacted == nil {

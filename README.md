@@ -68,7 +68,7 @@ Transitioning beyond passive logging, CarrierPigeons pairs continuous hardware o
 *Installed strictly on operator laptops/workstations to manage one or more isolated meshes:*
 * **Multi-Mesh Switching (MNS):** Switch active meshes (`cwd`-style) with live MQTT/PostgreSQL MNS identity and `topic_root` verification, or override per command with `--mesh <name>`:
   ```sh
-  pigeons connect compute-mesh --broker tcp://192.0.2.10:1883 --db postgres://operator:pass@192.0.2.10:5432/edge_ledger
+  pigeons connect compute-mesh --broker tcp://192.0.2.10:1883 --db postgres://operator:pass@192.0.2.10:5432/pigeons_ctd
   pigeons mesh list            # Inspect configured [meshes.*] profiles & active working mesh
   pigeons mesh current         # Print active working mesh name for shell prompts/scripts
   pigeons connect -            # Toggle back to the previous working mesh

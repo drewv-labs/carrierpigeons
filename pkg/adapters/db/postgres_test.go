@@ -206,20 +206,20 @@ func TestValidateSchemaIdentifierAndProvisionRolePasswordsAndBisectGuard(t *test
 }
 
 func TestDeriveReadOnlyURLFromAdmin(t *testing.T) {
-	roURL := DeriveReadOnlyURLFromAdmin("postgres://ctd_ingestor:ingestor_pw@127.0.0.1:5432/edge_ledger?sslmode=disable", "ro_secret")
-	if roURL != "postgres://pigeoncare_ro:ro_secret@127.0.0.1:5432/edge_ledger?sslmode=disable" {
+	roURL := DeriveReadOnlyURLFromAdmin("postgres://ctd_ingestor:ingestor_pw@127.0.0.1:5432/pigeons_ctd?sslmode=disable", "ro_secret")
+	if roURL != "postgres://pigeoncare_ro:ro_secret@127.0.0.1:5432/pigeons_ctd?sslmode=disable" {
 		t.Fatalf("unexpected derived URL: %q", roURL)
 	}
 }
 
 func TestDeriveMathURLFromAdmin(t *testing.T) {
-	mathURL := DeriveMathURLFromAdmin("postgres://pigeoncoop_admin:admin_pw@127.0.0.1:5432/edge_ledger?sslmode=disable", "math_secret")
-	if mathURL != "postgres://usr_pigeonmath:math_secret@127.0.0.1:5432/edge_ledger?sslmode=disable" {
+	mathURL := DeriveMathURLFromAdmin("postgres://pigeoncoop_admin:admin_pw@127.0.0.1:5432/pigeons_ctd?sslmode=disable", "math_secret")
+	if mathURL != "postgres://usr_pigeonmath:math_secret@127.0.0.1:5432/pigeons_ctd?sslmode=disable" {
 		t.Fatalf("unexpected derived math URL: %q", mathURL)
 	}
 	t.Setenv("USR_PIGEONMATH_PASSWORD", "env_math_pw")
-	mathEnvURL := DeriveMathURLFromAdmin("postgres://pigeoncoop_admin:admin_pw@127.0.0.1:5432/edge_ledger", "")
-	if mathEnvURL != "postgres://usr_pigeonmath:env_math_pw@127.0.0.1:5432/edge_ledger" {
+	mathEnvURL := DeriveMathURLFromAdmin("postgres://pigeoncoop_admin:admin_pw@127.0.0.1:5432/pigeons_ctd", "")
+	if mathEnvURL != "postgres://usr_pigeonmath:env_math_pw@127.0.0.1:5432/pigeons_ctd" {
 		t.Fatalf("unexpected env-derived math URL: %q", mathEnvURL)
 	}
 }
@@ -1015,7 +1015,7 @@ func TestEnsureMathSchemaUsesPGCatalogForLeastPrivilegeRole(t *testing.T) {
 				}
 			},
 			execFn: func(_ context.Context, _ string, _ ...any) (pgconn.CommandTag, error) {
-				return pgconn.CommandTag{}, &pgconn.PgError{Code: "42501", Message: "permission denied for database edge_ledger"}
+				return pgconn.CommandTag{}, &pgconn.PgError{Code: "42501", Message: "permission denied for database pigeons_ctd"}
 			},
 		}
 
@@ -1327,12 +1327,12 @@ func TestNewPostgresStoreWithOptionsRedactsParseConfigCredentials(t *testing.T) 
 		},
 		{
 			name:   "malformed_percent_escape_in_url_password",
-			dsn:    "postgres://ctd_ingestor:super_secret_pw%zz@127.0.0.1:5432/edge_ledger",
+			dsn:    "postgres://ctd_ingestor:super_secret_pw%zz@127.0.0.1:5432/pigeons_ctd",
 			secret: "super_secret_pw",
 		},
 		{
 			name:   "malformed_url_with_query_password",
-			dsn:    "postgres://127.0.0.1:notaport/edge_ledger?password=query_secret_pw",
+			dsn:    "postgres://127.0.0.1:notaport/pigeons_ctd?password=query_secret_pw",
 			secret: "query_secret_pw",
 		},
 		{
@@ -1342,7 +1342,7 @@ func TestNewPostgresStoreWithOptionsRedactsParseConfigCredentials(t *testing.T) 
 		},
 		{
 			name:   "schemeless_userinfo_dsn",
-			dsn:    "ctd_ingestor:raw_secret_password@127.0.0.1:5432/edge_ledger",
+			dsn:    "ctd_ingestor:raw_secret_password@127.0.0.1:5432/pigeons_ctd",
 			secret: "raw_secret_password",
 		},
 	}
@@ -1364,7 +1364,7 @@ func TestNewPostgresStoreWithOptionsRedactsParseConfigCredentials(t *testing.T) 
 	}
 
 	t.Run("redactDSNParseError unwraps and redacts wrapped *url.Error", func(t *testing.T) {
-		rawDSN := "postgres://ctd_ingestor:wrapped_secret_pw@127.0.0.1:5432/edge_ledger?token=wrapped_tok"
+		rawDSN := "postgres://ctd_ingestor:wrapped_secret_pw@127.0.0.1:5432/pigeons_ctd?token=wrapped_tok"
 		wrapped := fmt.Errorf("parse dsn %s: %w", rawDSN, &url.Error{
 			Op:  "parse",
 			URL: rawDSN,

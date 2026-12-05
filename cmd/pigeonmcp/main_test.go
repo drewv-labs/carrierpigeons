@@ -9,7 +9,7 @@ import (
 
 func TestRunWithContextRedactsDSNCredentialsOnConnectError(t *testing.T) {
 	cfgPath := filepath.Join(t.TempDir(), "pigeons.toml")
-	secretDSN := "postgres://pigeoncare_ro:superSecretMCPPass99@127.0.0.1:1/edge_ledger\n?sslmode=disable"
+	secretDSN := "postgres://pigeoncare_ro:superSecretMCPPass99@127.0.0.1:1/pigeons_ctd\n?sslmode=disable"
 
 	err := runWithContext(context.Background(), []string{
 		"--config", cfgPath,

@@ -739,7 +739,7 @@ func runMeshList(cmd *cobra.Command, _ []string) error {
 		fmt.Fprintf(out, "Current working mesh: %s (source: %s)\n", displayActive, activeSource)
 		fmt.Fprintf(out, "Broker: %s | Ledger: %s\n", config.RedactURL(baseCfg.BrokerURL), redactDSN(baseCfg.DatabaseURL))
 		fmt.Fprintf(out, "No named `[meshes.<name>]` profiles configured yet. Register one via:\n")
-		fmt.Fprintf(out, "  %s connect <mesh-name> --broker tcp://<host>:1883 --db postgres://<user>:<pass>@<host>:5432/edge_ledger\n",
+		fmt.Fprintf(out, "  %s connect <mesh-name> --broker tcp://<host>:1883 --db postgres://<user>:<pass>@<host>:5432/pigeons_ctd\n",
 			baseCfg.Brand.CLIName)
 		return nil
 	}

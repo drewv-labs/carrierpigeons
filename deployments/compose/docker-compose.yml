@@ -6,7 +6,7 @@ services:
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-pigeoncoop_admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ctd_dev_password}
-      POSTGRES_DB: ${POSTGRES_DB:-edge_ledger}
+      POSTGRES_DB: ${POSTGRES_DB:-pigeons_ctd}
     ports:
       - "${PIGEONS_BIND_IP:-127.0.0.1}:5432:5432"
     volumes:

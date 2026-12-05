@@ -99,7 +99,7 @@ func TestCoopConfigValidateSecurityFailClosed(t *testing.T) {
 	}
 
 	// Remote database URL using default dev password must fail closed.
-	cfg.Database.URL = "postgres://pigeoncoop_admin:ctd_dev_password@192.0.2.20:5432/edge_ledger"
+	cfg.Database.URL = "postgres://pigeoncoop_admin:ctd_dev_password@192.0.2.20:5432/pigeons_ctd"
 	if err := cfg.ValidateSecurity(); err == nil {
 		t.Fatal("expected remote database URL with default dev password to fail ValidateSecurity")
 	}
@@ -108,7 +108,7 @@ func TestCoopConfigValidateSecurityFailClosed(t *testing.T) {
 		t.Fatalf("expected AllowInsecureDefaults opt-in to pass, got %v", err)
 	}
 	cfg.Database.AllowInsecureDefaults = false
-	cfg.Database.URL = "postgres://pigeoncoop_admin:rotated_prod_secret@192.0.2.20:5432/edge_ledger"
+	cfg.Database.URL = "postgres://pigeoncoop_admin:rotated_prod_secret@192.0.2.20:5432/pigeons_ctd"
 	if err := cfg.ValidateSecurity(); err != nil {
 		t.Fatalf("expected remote database URL with rotated password to pass, got %v", err)
 	}
@@ -163,8 +163,8 @@ func TestConfigTopicValidationAndWorkstationReadOnlyDerivation(t *testing.T) {
 
 	wsPath := filepath.Join(dir, "ws-remote.toml")
 	wsContent := `
-database_url = "postgres://pigeoncoop_admin:prod_pw@192.0.2.50:5432/edge_ledger"
-readonly_database_url = "postgres://pigeoncare_ro:old@127.0.0.1:5432/edge_ledger"
+database_url = "postgres://pigeoncoop_admin:prod_pw@192.0.2.50:5432/pigeons_ctd"
+readonly_database_url = "postgres://pigeoncare_ro:old@127.0.0.1:5432/pigeons_ctd"
 `
 	if err := os.WriteFile(wsPath, []byte(wsContent), 0o600); err != nil {
 		t.Fatalf("write ws-remote.toml: %v", err)
@@ -186,7 +186,7 @@ readonly_database_url = "postgres://pigeoncare_ro:old@127.0.0.1:5432/edge_ledger
 	if err != nil {
 		t.Fatalf("LoadWorkstationConfig with PIGEONCARE_RO_PASSWORD failed: %v", err)
 	}
-	if wsCfgWithROPW.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:ro_explicit_secret@192.0.2.50:5432/edge_ledger" {
+	if wsCfgWithROPW.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:ro_explicit_secret@192.0.2.50:5432/pigeons_ctd" {
 		t.Fatalf("expected derived remote readonly_database_url when PIGEONCARE_RO_PASSWORD is set, got %q", wsCfgWithROPW.ReadOnlyDatabaseURL)
 	}
 	t.Setenv("PIGEONCARE_RO_PASSWORD", "")
@@ -279,8 +279,8 @@ func TestWorkstationMeshProfilesCurrentMeshStateAndTOMLUpsert(t *testing.T) {
 	initialTOML := `# Operator workstation config comment preserved
 operator = "drew"
 broker_url = "tcp://127.0.0.1:1883"
-database_url = "postgres://pigeoncoop_admin:ctd_dev_password@127.0.0.1:5432/edge_ledger"
-readonly_database_url = "postgres://pigeoncare_ro:pigeoncare_readonly@127.0.0.1:5432/edge_ledger"
+database_url = "postgres://pigeoncoop_admin:ctd_dev_password@127.0.0.1:5432/pigeons_ctd"
+readonly_database_url = "postgres://pigeoncare_ro:pigeoncare_readonly@127.0.0.1:5432/pigeons_ctd"
 
 [llm]
 provider = "ollama"
@@ -292,12 +292,12 @@ mode = "auto_edit"
 
 [meshes.compute-mesh]
 broker_url = "tcp://192.0.2.10:1883"
-database_url = "postgres://pigeoncoop_admin:compute_pw@192.0.2.10:5432/edge_ledger"
+database_url = "postgres://pigeoncoop_admin:compute_pw@192.0.2.10:5432/pigeons_ctd"
 
 [meshes.sensor-mesh]
 broker_url = "tcp://192.0.2.20:1883"
-database_url = "postgres://pigeoncoop_admin:sensor_pw@192.0.2.20:5432/edge_ledger"
-readonly_database_url = "postgres://pigeoncare_ro:sensor_ro_pw@192.0.2.20:5432/edge_ledger"
+database_url = "postgres://pigeoncoop_admin:sensor_pw@192.0.2.20:5432/pigeons_ctd"
+readonly_database_url = "postgres://pigeoncare_ro:sensor_ro_pw@192.0.2.20:5432/pigeons_ctd"
 `
 	if err := os.WriteFile(wsPath, []byte(initialTOML), 0o600); err != nil {
 		t.Fatalf("write pigeons.toml: %v", err)
@@ -341,7 +341,7 @@ readonly_database_url = "postgres://pigeoncare_ro:sensor_ro_pw@192.0.2.20:5432/e
 	if err != nil {
 		t.Fatalf("LoadWorkstationConfig(sensor-mesh): %v", err)
 	}
-	if cfgB.ActiveMesh != "sensor-mesh" || cfgB.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:sensor_ro_pw@192.0.2.20:5432/edge_ledger" {
+	if cfgB.ActiveMesh != "sensor-mesh" || cfgB.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:sensor_ro_pw@192.0.2.20:5432/pigeons_ctd" {
 		t.Fatalf("unexpected sensor-mesh config: active=%q ro=%q", cfgB.ActiveMesh, cfgB.ReadOnlyDatabaseURL)
 	}
 
@@ -365,7 +365,7 @@ readonly_database_url = "postgres://pigeoncare_ro:sensor_ro_pw@192.0.2.20:5432/e
 
 	// 4. UpsertWorkstationMeshProfile preserves comments and adds/updates `[meshes.edge-lab]`.
 	newBroker := "tcp://192.0.2.30:1883"
-	newDB := "postgres://pigeoncoop_admin:edge_pw@192.0.2.30:5432/edge_ledger"
+	newDB := "postgres://pigeoncoop_admin:edge_pw@192.0.2.30:5432/pigeons_ctd"
 	newTopicRoot := "edgemesh"
 	if _, err := UpsertWorkstationMeshProfile(wsPath, "edge-lab", MeshProfilePatch{
 		BrokerURL:   &newBroker,
@@ -409,8 +409,8 @@ func TestWorkstationDBURLOverridePreventsSplitBrainAndDefaultROPassword(t *testi
 
 	wsPath := filepath.Join(dir, "pigeons.toml")
 	wsTOML := `
-database_url = "postgres://pigeoncoop_admin:mesh1_pw@192.0.2.10:5432/edge_ledger"
-readonly_database_url = "postgres://pigeoncare_ro:mesh1_ro_pw@192.0.2.10:5432/edge_ledger"
+database_url = "postgres://pigeoncoop_admin:mesh1_pw@192.0.2.10:5432/pigeons_ctd"
+readonly_database_url = "postgres://pigeoncare_ro:mesh1_ro_pw@192.0.2.10:5432/pigeons_ctd"
 `
 	if err := os.WriteFile(wsPath, []byte(wsTOML), 0o600); err != nil {
 		t.Fatalf("write pigeons.toml: %v", err)
@@ -418,12 +418,12 @@ readonly_database_url = "postgres://pigeoncare_ro:mesh1_ro_pw@192.0.2.10:5432/ed
 
 	// 1. Cross-mesh DB_URL override to another non-loopback host clears stale ReadOnlyDatabaseURL
 	//    without injecting default "pigeoncare_readonly".
-	t.Setenv("PIGEONS_DB_URL", "postgres://pigeoncoop_admin:mesh2_pw@192.0.2.20:5432/edge_ledger")
+	t.Setenv("PIGEONS_DB_URL", "postgres://pigeoncoop_admin:mesh2_pw@192.0.2.20:5432/pigeons_ctd")
 	cfg, err := LoadWorkstationConfig(wsPath)
 	if err != nil {
 		t.Fatalf("LoadWorkstationConfig failed: %v", err)
 	}
-	if cfg.DatabaseURL != "postgres://pigeoncoop_admin:mesh2_pw@192.0.2.20:5432/edge_ledger" {
+	if cfg.DatabaseURL != "postgres://pigeoncoop_admin:mesh2_pw@192.0.2.20:5432/pigeons_ctd" {
 		t.Fatalf("unexpected DatabaseURL: %q", cfg.DatabaseURL)
 	}
 	if cfg.ReadOnlyDatabaseURL != "" {
@@ -436,33 +436,33 @@ readonly_database_url = "postgres://pigeoncare_ro:mesh1_ro_pw@192.0.2.10:5432/ed
 	if err != nil {
 		t.Fatalf("LoadWorkstationConfig with PIGEONCARE_RO_PASSWORD failed: %v", err)
 	}
-	if cfgWithROPW.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:mesh2_ro_pw@192.0.2.20:5432/edge_ledger" {
+	if cfgWithROPW.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:mesh2_ro_pw@192.0.2.20:5432/pigeons_ctd" {
 		t.Fatalf("expected re-derived ReadOnlyDatabaseURL on new host, got %q", cfgWithROPW.ReadOnlyDatabaseURL)
 	}
 	t.Setenv("PIGEONCARE_RO_PASSWORD", "")
 
 	// 3. DB_URL override to loopback host re-derives local dev ReadOnlyDatabaseURL cleanly.
-	t.Setenv("PIGEONS_DB_URL", "postgres://pigeoncoop_admin:local_pw@127.0.0.1:5432/edge_ledger")
+	t.Setenv("PIGEONS_DB_URL", "postgres://pigeoncoop_admin:local_pw@127.0.0.1:5432/pigeons_ctd")
 	cfgLoopback, err := LoadWorkstationConfig(wsPath)
 	if err != nil {
 		t.Fatalf("LoadWorkstationConfig loopback override failed: %v", err)
 	}
-	if cfgLoopback.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:pigeoncare_readonly@127.0.0.1:5432/edge_ledger" {
+	if cfgLoopback.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:pigeoncare_readonly@127.0.0.1:5432/pigeons_ctd" {
 		t.Fatalf("expected loopback re-derived ReadOnlyDatabaseURL, got %q", cfgLoopback.ReadOnlyDatabaseURL)
 	}
 
 	// 4. DB_URL override on the same host preserves explicit readonly_database_url.
-	t.Setenv("PIGEONS_DB_URL", "postgres://pigeoncoop_admin:rotated_pw@192.0.2.10:5432/edge_ledger")
+	t.Setenv("PIGEONS_DB_URL", "postgres://pigeoncoop_admin:rotated_pw@192.0.2.10:5432/pigeons_ctd")
 	cfgSameHost, err := LoadWorkstationConfig(wsPath)
 	if err != nil {
 		t.Fatalf("LoadWorkstationConfig same-host override failed: %v", err)
 	}
-	if cfgSameHost.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:mesh1_ro_pw@192.0.2.10:5432/edge_ledger" {
+	if cfgSameHost.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:mesh1_ro_pw@192.0.2.10:5432/pigeons_ctd" {
 		t.Fatalf("expected same-host ReadOnlyDatabaseURL preserved, got %q", cfgSameHost.ReadOnlyDatabaseURL)
 	}
 
 	// 5. DB_URL override on the same host but different port (e.g. SSH tunnel) or DB path re-derives/clears RO URL.
-	t.Setenv("PIGEONS_DB_URL", "postgres://pigeoncoop_admin:tunnel_pw@192.0.2.10:15432/edge_ledger")
+	t.Setenv("PIGEONS_DB_URL", "postgres://pigeoncoop_admin:tunnel_pw@192.0.2.10:15432/pigeons_ctd")
 	cfgDiffPort, err := LoadWorkstationConfig(wsPath)
 	if err != nil {
 		t.Fatalf("LoadWorkstationConfig different-port override failed: %v", err)
@@ -480,13 +480,13 @@ readonly_database_url = "postgres://pigeoncare_ro:mesh1_ro_pw@192.0.2.10:5432/ed
 	}
 
 	// 6. Explicit RO_DB_URL override always wins.
-	t.Setenv("PIGEONS_DB_URL", "postgres://pigeoncoop_admin:mesh2_pw@192.0.2.20:5432/edge_ledger")
-	t.Setenv("PIGEONS_RO_DB_URL", "postgres://pigeoncare_ro:explicit_ro@192.0.2.20:5432/edge_ledger")
+	t.Setenv("PIGEONS_DB_URL", "postgres://pigeoncoop_admin:mesh2_pw@192.0.2.20:5432/pigeons_ctd")
+	t.Setenv("PIGEONS_RO_DB_URL", "postgres://pigeoncare_ro:explicit_ro@192.0.2.20:5432/pigeons_ctd")
 	cfgExplicitRO, err := LoadWorkstationConfig(wsPath)
 	if err != nil {
 		t.Fatalf("LoadWorkstationConfig explicit RO override failed: %v", err)
 	}
-	if cfgExplicitRO.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:explicit_ro@192.0.2.20:5432/edge_ledger" {
+	if cfgExplicitRO.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:explicit_ro@192.0.2.20:5432/pigeons_ctd" {
 		t.Fatalf("expected explicit PIGEONS_RO_DB_URL to apply, got %q", cfgExplicitRO.ReadOnlyDatabaseURL)
 	}
 }
@@ -499,13 +499,13 @@ func TestRedactURLAndBrandPrefixedEnvHelpers(t *testing.T) {
 		{"", ""},
 		{"   ", ""},
 		{"tcp://192.0.2.10:1883", "tcp://192.0.2.10:1883"},
-		{"postgres://pigeoncoop_admin:super_secret@192.0.2.10:5432/edge_ledger?sslmode=require", "postgres://pigeoncoop_admin:xxxxx@192.0.2.10:5432/edge_ledger?sslmode=require"},
-		{"postgres://admin:p%40ss@[2001:db8::1]:5432/edge_ledger", "postgres://admin:xxxxx@[2001:db8::1]:5432/edge_ledger"},
-		{"postgres://192.0.2.10:5432/edge_ledger?user=admin&password=secret", "postgres://192.0.2.10:5432/edge_ledger?password=xxxxx&user=admin"},
-		{"postgres://192.0.2.10:5432/edge_ledger?token=tok123&api_key=k999&sslmode=require", "postgres://192.0.2.10:5432/edge_ledger?api_key=xxxxx&sslmode=require&token=xxxxx"},
+		{"postgres://pigeoncoop_admin:super_secret@192.0.2.10:5432/pigeons_ctd?sslmode=require", "postgres://pigeoncoop_admin:xxxxx@192.0.2.10:5432/pigeons_ctd?sslmode=require"},
+		{"postgres://admin:p%40ss@[2001:db8::1]:5432/pigeons_ctd", "postgres://admin:xxxxx@[2001:db8::1]:5432/pigeons_ctd"},
+		{"postgres://192.0.2.10:5432/pigeons_ctd?user=admin&password=secret", "postgres://192.0.2.10:5432/pigeons_ctd?password=xxxxx&user=admin"},
+		{"postgres://192.0.2.10:5432/pigeons_ctd?token=tok123&api_key=k999&sslmode=require", "postgres://192.0.2.10:5432/pigeons_ctd?api_key=xxxxx&sslmode=require&token=xxxxx"},
 		{"tcp://mqtt_user:mqtt_secret@192.0.2.10:1883", "tcp://mqtt_user:xxxxx@192.0.2.10:1883"},
-		{"postgres://pigeoncoop_admin@192.0.2.10:5432/edge_ledger", "postgres://pigeoncoop_admin@192.0.2.10:5432/edge_ledger"},
-		{"postgres://admin:bad%ZZpw@192.0.2.10:5432/edge_ledger?password=secret", "postgres://admin:xxxxx@192.0.2.10:5432/edge_ledger"},
+		{"postgres://pigeoncoop_admin@192.0.2.10:5432/pigeons_ctd", "postgres://pigeoncoop_admin@192.0.2.10:5432/pigeons_ctd"},
+		{"postgres://admin:bad%ZZpw@192.0.2.10:5432/pigeons_ctd?password=secret", "postgres://admin:xxxxx@192.0.2.10:5432/pigeons_ctd"},
 		{"admin:secret@192.0.2.10:5432", "admin:xxxxx@192.0.2.10:5432"},
 		{"host=192.0.2.10 password=secret", "[redacted-invalid-url]"},
 		{"://broken", "[redacted-invalid-url]"},
@@ -569,7 +569,7 @@ weight = 1
 
 [meshes.alpha]
 broker_url = "tcp://192.0.2.10:1883"
-database_url = "postgres://pigeoncoop_admin:old_pw@192.0.2.10:5432/edge_ledger"
+database_url = "postgres://pigeoncoop_admin:old_pw@192.0.2.10:5432/pigeons_ctd"
 
 [meshes.alpha.llm]
 provider = "ollama"
@@ -598,7 +598,7 @@ broker_url = "tcp://192.0.2.20:1883"
 	}
 
 	newBroker := "tcp://192.0.2.11:1883"
-	newDB := "postgres://pigeoncoop_admin:new_pw@192.0.2.11:5432/edge_ledger"
+	newDB := "postgres://pigeoncoop_admin:new_pw@192.0.2.11:5432/pigeons_ctd"
 	if _, err := UpsertWorkstationMeshProfile(wsPath, "alpha", MeshProfilePatch{
 		BrokerURL:   &newBroker,
 		DatabaseURL: &newDB,
@@ -940,11 +940,11 @@ model = "qwen2.5-coder"
 
 [meshes.prod-mesh]
 broker_url = "tls://192.0.2.10:8883"
-database_url = "postgres://pigeoncoop_admin:prod_pw@192.0.2.10:5432/edge_ledger"
+database_url = "postgres://pigeoncoop_admin:prod_pw@192.0.2.10:5432/pigeons_ctd"
 
 [meshes.shared-mesh]
 broker_url = "tcp://192.0.2.20:1883"
-database_url = "postgres://pigeoncoop_admin:shared_pw@192.0.2.20:5432/edge_ledger"
+database_url = "postgres://pigeoncoop_admin:shared_pw@192.0.2.20:5432/pigeons_ctd"
 `
 		if err := os.WriteFile(etcPath, []byte(etcTOML), 0o644); err != nil {
 			t.Fatalf("write etc pigeons.toml: %v", err)
@@ -982,7 +982,7 @@ database_url = "postgres://pigeoncoop_admin:shared_pw@192.0.2.20:5432/edge_ledge
 		}
 		if prodCfg.ConfigPath != wantUserPath || prodCfg.Operator != "fleet-admin" ||
 			prodCfg.BrokerURL != "tls://192.0.2.10:8883" ||
-			prodCfg.DatabaseURL != "postgres://pigeoncoop_admin:prod_pw@192.0.2.10:5432/edge_ledger" {
+			prodCfg.DatabaseURL != "postgres://pigeoncoop_admin:prod_pw@192.0.2.10:5432/pigeons_ctd" {
 			t.Fatalf("expected /etc base profile prod-mesh preserved after bootstrap, got %+v", prodCfg)
 		}
 
@@ -997,7 +997,7 @@ database_url = "postgres://pigeoncoop_admin:shared_pw@192.0.2.20:5432/edge_ledge
 		if err != nil {
 			t.Fatalf("LoadWorkstationConfigForMesh(shared-mesh): %v", err)
 		}
-		if sharedCfg.BrokerURL != updatedBroker || sharedCfg.DatabaseURL != "postgres://pigeoncoop_admin:shared_pw@192.0.2.20:5432/edge_ledger" {
+		if sharedCfg.BrokerURL != updatedBroker || sharedCfg.DatabaseURL != "postgres://pigeoncoop_admin:shared_pw@192.0.2.20:5432/pigeons_ctd" {
 			t.Fatalf("expected /etc shared-mesh database_url merged with patched broker_url, got broker=%q db=%q", sharedCfg.BrokerURL, sharedCfg.DatabaseURL)
 		}
 		if _, hasProd := sharedCfg.Meshes["prod-mesh"]; !hasProd {
@@ -1015,14 +1015,14 @@ func TestPostgresDSNLoopbackAndCoopSecurityValidation(t *testing.T) {
 	t.Setenv("PGSSLMODE", "")
 
 	loopbackCases := []string{
-		"postgres://pigeoncoop_admin:ctd_dev_password@127.0.0.1:5432/edge_ledger",
-		"postgres://pigeoncoop_admin:ctd_dev_password@localhost:5432/edge_ledger",
-		"postgres://pigeoncoop_admin:ctd_dev_password@[::1]:5432/edge_ledger",
-		"postgres://pigeoncoop_admin:ctd_dev_password@?host=127.0.0.1&dbname=edge_ledger",
-		"host=127.0.0.1 port=5432 user=pigeoncoop_admin password=ctd_dev_password dbname=edge_ledger",
-		"host=localhost dbname=edge_ledger",
-		"host=::1 port=5432 dbname=edge_ledger",
-		"host=/var/run/postgresql dbname=edge_ledger",
+		"postgres://pigeoncoop_admin:ctd_dev_password@127.0.0.1:5432/pigeons_ctd",
+		"postgres://pigeoncoop_admin:ctd_dev_password@localhost:5432/pigeons_ctd",
+		"postgres://pigeoncoop_admin:ctd_dev_password@[::1]:5432/pigeons_ctd",
+		"postgres://pigeoncoop_admin:ctd_dev_password@?host=127.0.0.1&dbname=pigeons_ctd",
+		"host=127.0.0.1 port=5432 user=pigeoncoop_admin password=ctd_dev_password dbname=pigeons_ctd",
+		"host=localhost dbname=pigeons_ctd",
+		"host=::1 port=5432 dbname=pigeons_ctd",
+		"host=/var/run/postgresql dbname=pigeons_ctd",
 	}
 	for _, dsn := range loopbackCases {
 		if !isURLHostLoopback(dsn) {
@@ -1033,11 +1033,11 @@ func TestPostgresDSNLoopbackAndCoopSecurityValidation(t *testing.T) {
 	remoteOrInvalidCases := []string{
 		"",
 		"://broken-dsn",
-		"postgres://pigeoncoop_admin:ctd_dev_password@192.0.2.20:5432/edge_ledger",
-		"postgres://pigeoncoop_admin:ctd_dev_password@?host=192.0.2.20&dbname=edge_ledger",
-		"postgres://pigeoncoop_admin:ctd_dev_password@127.0.0.1:5432,192.0.2.20:5432/edge_ledger",
-		"host=192.0.2.20 port=5432 user=pigeoncoop_admin password=ctd_dev_password dbname=edge_ledger",
-		"host=127.0.0.1,192.0.2.20 port=5432,5432 user=pigeoncoop_admin password=ctd_dev_password dbname=edge_ledger",
+		"postgres://pigeoncoop_admin:ctd_dev_password@192.0.2.20:5432/pigeons_ctd",
+		"postgres://pigeoncoop_admin:ctd_dev_password@?host=192.0.2.20&dbname=pigeons_ctd",
+		"postgres://pigeoncoop_admin:ctd_dev_password@127.0.0.1:5432,192.0.2.20:5432/pigeons_ctd",
+		"host=192.0.2.20 port=5432 user=pigeoncoop_admin password=ctd_dev_password dbname=pigeons_ctd",
+		"host=127.0.0.1,192.0.2.20 port=5432,5432 user=pigeoncoop_admin password=ctd_dev_password dbname=pigeons_ctd",
 	}
 	for _, dsn := range remoteOrInvalidCases {
 		if isURLHostLoopback(dsn) {
@@ -1048,11 +1048,11 @@ func TestPostgresDSNLoopbackAndCoopSecurityValidation(t *testing.T) {
 	// CoopConfig.ValidateSecurity must enforce default-password guard on libpq key=value,
 	// query ?host=, and multi-host DSNs just like URI DSNs.
 	for _, badRemote := range []string{
-		"host=192.0.2.20 port=5432 user=pigeoncoop_admin password=ctd_dev_password dbname=edge_ledger",
-		"host=192.0.2.20 port=5432 user=ctd_ingestor password=ctd_ingest_password dbname=edge_ledger",
-		"postgres://pigeoncoop_admin:ctd_dev_password@?host=192.0.2.20&dbname=edge_ledger",
-		"host=127.0.0.1,192.0.2.20 port=5432,5432 user=pigeoncoop_admin password=ctd_dev_password dbname=edge_ledger",
-		"postgres://pigeoncoop_admin:ctd_dev_password@127.0.0.1:5432,192.0.2.20:5432/edge_ledger",
+		"host=192.0.2.20 port=5432 user=pigeoncoop_admin password=ctd_dev_password dbname=pigeons_ctd",
+		"host=192.0.2.20 port=5432 user=ctd_ingestor password=ctd_ingest_password dbname=pigeons_ctd",
+		"postgres://pigeoncoop_admin:ctd_dev_password@?host=192.0.2.20&dbname=pigeons_ctd",
+		"host=127.0.0.1,192.0.2.20 port=5432,5432 user=pigeoncoop_admin password=ctd_dev_password dbname=pigeons_ctd",
+		"postgres://pigeoncoop_admin:ctd_dev_password@127.0.0.1:5432,192.0.2.20:5432/pigeons_ctd",
 	} {
 		cfg := DefaultCoopConfig()
 		cfg.Database.URL = badRemote
@@ -1063,7 +1063,7 @@ func TestPostgresDSNLoopbackAndCoopSecurityValidation(t *testing.T) {
 
 	// Malformed DSN with password must fail closed without echoing the secret.
 	badCfg := DefaultCoopConfig()
-	badCfg.Database.URL = "postgres://admin:super_secret_pw@192.0.2.20:5432/edge_ledger?sslmode=bogus"
+	badCfg.Database.URL = "postgres://admin:super_secret_pw@192.0.2.20:5432/pigeons_ctd?sslmode=bogus"
 	if err := badCfg.ValidateSecurity(); err == nil {
 		t.Fatal("expected ValidateSecurity to fail closed on invalid sslmode DSN")
 	} else if strings.Contains(err.Error(), "super_secret_pw") {
@@ -1072,8 +1072,8 @@ func TestPostgresDSNLoopbackAndCoopSecurityValidation(t *testing.T) {
 
 	// Valid remote libpq key=value with rotated password & loopback key=value with default password pass.
 	for _, goodDSN := range []string{
-		"host=192.0.2.20 port=5432 user=pigeoncoop_admin password=rotated_prod_secret dbname=edge_ledger sslmode=require",
-		"host=127.0.0.1 port=5432 user=pigeoncoop_admin password=ctd_dev_password dbname=edge_ledger",
+		"host=192.0.2.20 port=5432 user=pigeoncoop_admin password=rotated_prod_secret dbname=pigeons_ctd sslmode=require",
+		"host=127.0.0.1 port=5432 user=pigeoncoop_admin password=ctd_dev_password dbname=pigeons_ctd",
 	} {
 		cfg := DefaultCoopConfig()
 		cfg.Database.URL = goodDSN
@@ -1092,10 +1092,10 @@ func TestPostgresDSNLoopbackAndCoopSecurityValidation(t *testing.T) {
 	t.Setenv("PIGEONMCP_DB_URL", "")
 
 	wsPath := filepath.Join(dir, "pigeons.toml")
-	if err := os.WriteFile(wsPath, []byte(`readonly_database_url = "postgres://pigeoncare_ro:old@127.0.0.1:5432/edge_ledger"`+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(wsPath, []byte(`readonly_database_url = "postgres://pigeoncare_ro:old@127.0.0.1:5432/pigeons_ctd"`+"\n"), 0o600); err != nil {
 		t.Fatalf("write pigeons.toml: %v", err)
 	}
-	t.Setenv("PIGEONS_DB_URL", "host=192.0.2.50 port=5432 user=pigeoncoop_admin password=admin_secret dbname=edge_ledger")
+	t.Setenv("PIGEONS_DB_URL", "host=192.0.2.50 port=5432 user=pigeoncoop_admin password=admin_secret dbname=pigeons_ctd")
 	wsRemote, err := LoadWorkstationConfig(wsPath)
 	if err != nil {
 		t.Fatalf("LoadWorkstationConfig remote libpq: %v", err)
@@ -1104,21 +1104,21 @@ func TestPostgresDSNLoopbackAndCoopSecurityValidation(t *testing.T) {
 		t.Fatalf("expected empty ReadOnlyDatabaseURL for remote libpq DSN without PIGEONCARE_RO_PASSWORD, got %q", wsRemote.ReadOnlyDatabaseURL)
 	}
 
-	t.Setenv("PIGEONS_DB_URL", "host=127.0.0.1 port=5432 user=pigeoncoop_admin password=admin_secret dbname=edge_ledger")
+	t.Setenv("PIGEONS_DB_URL", "host=127.0.0.1 port=5432 user=pigeoncoop_admin password=admin_secret dbname=pigeons_ctd")
 	wsLoopbackSameTarget, err := LoadWorkstationConfig(wsPath)
 	if err != nil {
 		t.Fatalf("LoadWorkstationConfig loopback same-target libpq: %v", err)
 	}
-	if wsLoopbackSameTarget.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:old@127.0.0.1:5432/edge_ledger" {
+	if wsLoopbackSameTarget.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:old@127.0.0.1:5432/pigeons_ctd" {
 		t.Fatalf("expected explicit same-target ReadOnlyDatabaseURL preserved for loopback libpq, got %q", wsLoopbackSameTarget.ReadOnlyDatabaseURL)
 	}
 
-	t.Setenv("PIGEONS_DB_URL", "host=127.0.0.1 port=5432 user=pigeoncoop_admin password=admin_secret dbname=edge_ledger_local")
+	t.Setenv("PIGEONS_DB_URL", "host=127.0.0.1 port=5432 user=pigeoncoop_admin password=admin_secret dbname=pigeons_ctd_local")
 	wsLoopback, err := LoadWorkstationConfig(wsPath)
 	if err != nil {
 		t.Fatalf("LoadWorkstationConfig loopback libpq: %v", err)
 	}
-	if wsLoopback.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:pigeoncare_readonly@127.0.0.1:5432/edge_ledger_local" {
+	if wsLoopback.ReadOnlyDatabaseURL != "postgres://pigeoncare_ro:pigeoncare_readonly@127.0.0.1:5432/pigeons_ctd_local" {
 		t.Fatalf("expected derived pigeoncare_ro DSN for loopback libpq, got %q", wsLoopback.ReadOnlyDatabaseURL)
 	}
 	if strings.Contains(wsLoopback.ReadOnlyDatabaseURL, "admin_secret") {
@@ -1162,7 +1162,7 @@ func TestPostgresDSNLoopbackAndCoopSecurityValidation(t *testing.T) {
 	}
 
 	t.Setenv("PIGEONCARE_RO_PASSWORD", "ro_tls_secret")
-	libpqTLSDSN := "host=192.0.2.50 port=5432 user=pigeoncoop_admin password=admin_secret dbname=edge_ledger sslmode=verify-full sslrootcert='" + caFile + "' sslcert=" + certFile + " sslkey=" + keyFile + " sslsni=1"
+	libpqTLSDSN := "host=192.0.2.50 port=5432 user=pigeoncoop_admin password=admin_secret dbname=pigeons_ctd sslmode=verify-full sslrootcert='" + caFile + "' sslcert=" + certFile + " sslkey=" + keyFile + " sslsni=1"
 	gotLibpqTLS := deriveReadOnlyURL(libpqTLSDSN)
 	parsedLibpqRO, err := pgxpool.ParseConfig(gotLibpqTLS)
 	if err != nil {
@@ -1191,7 +1191,7 @@ func TestPostgresDSNLoopbackAndCoopSecurityValidation(t *testing.T) {
 
 	// Non-existent sslrootcert in libpq DSN must still preserve sslmode=verify-full + sslrootcert when deriving RO URL.
 	missingCA := filepath.Join(dir, "missing-ca.pem")
-	libpqMissingCA := "host=192.0.2.50 port=5432 user=pigeoncoop_admin password=admin_secret dbname=edge_ledger sslmode=verify-full sslrootcert=" + missingCA
+	libpqMissingCA := "host=192.0.2.50 port=5432 user=pigeoncoop_admin password=admin_secret dbname=pigeons_ctd sslmode=verify-full sslrootcert=" + missingCA
 	gotMissingCA := deriveReadOnlyURL(libpqMissingCA)
 	if !strings.Contains(gotMissingCA, "sslmode=verify-full") || !strings.Contains(gotMissingCA, "sslrootcert="+url.QueryEscape(missingCA)) {
 		t.Fatalf("expected deriveReadOnlyURL fallback to preserve sslmode=verify-full & sslrootcert, got %q", gotMissingCA)
@@ -1199,7 +1199,7 @@ func TestPostgresDSNLoopbackAndCoopSecurityValidation(t *testing.T) {
 
 	// URI DSNs carrying ?user= / ?password= / ?passfile= query parameters must have those
 	// credential keys stripped during RO derivation while retaining TLS query parameters.
-	uriQueryCredDSN := "postgres://192.0.2.50:5432/edge_ledger?user=pigeoncoop_admin&password=admin_query_secret&passfile=/tmp/admin.pgpass&sslmode=verify-full&sslrootcert=" + strings.ReplaceAll(url.QueryEscape(caFile), "+", "%20")
+	uriQueryCredDSN := "postgres://192.0.2.50:5432/pigeons_ctd?user=pigeoncoop_admin&password=admin_query_secret&passfile=/tmp/admin.pgpass&sslmode=verify-full&sslrootcert=" + strings.ReplaceAll(url.QueryEscape(caFile), "+", "%20")
 	gotURIQuery := deriveReadOnlyURL(uriQueryCredDSN)
 	if strings.Contains(gotURIQuery, "admin_query_secret") ||
 		strings.Contains(gotURIQuery, "pigeoncoop_admin") ||
@@ -1240,8 +1240,8 @@ func TestApplyMeshProfileIsolation(t *testing.T) {
 		TLSKeyFile:            "/etc/pigeons/top-client.key",
 		TLSInsecureSkipVerify: true,
 	}
-	base.DatabaseURL = "postgres://top_admin:top_pw@192.0.2.1:5432/edge_ledger"
-	base.ReadOnlyDatabaseURL = "postgres://top_ro:top_ro_pw@192.0.2.1:5432/edge_ledger"
+	base.DatabaseURL = "postgres://top_admin:top_pw@192.0.2.1:5432/pigeons_ctd"
+	base.ReadOnlyDatabaseURL = "postgres://top_ro:top_ro_pw@192.0.2.1:5432/pigeons_ctd"
 	base.AllowSuperuserReadOnly = true
 	base.MCPAuthToken = "top-secret-mcp-token"
 	base.Permissions = PermissionConfig{
@@ -1296,12 +1296,12 @@ func TestApplyMeshProfileIsolation(t *testing.T) {
 
 	// 2. Overriding ReadOnlyDatabaseURL clears inherited BrokerURL, DatabaseURL, MQTT creds/TLS, MCPAuthToken, and Permissions.
 	roOnly := ApplyMeshProfile(base, "ro-mesh", MeshProfileConfig{
-		ReadOnlyDatabaseURL: "postgres://ro:ro_pw@192.0.2.60:5432/edge_ledger",
+		ReadOnlyDatabaseURL: "postgres://ro:ro_pw@192.0.2.60:5432/pigeons_ctd",
 	})
 	if roOnly.BrokerURL != "" {
 		t.Fatalf("expected inherited BrokerURL cleared when unset on target DB profile, got %q", roOnly.BrokerURL)
 	}
-	if roOnly.DatabaseURL != "" || roOnly.ReadOnlyDatabaseURL != "postgres://ro:ro_pw@192.0.2.60:5432/edge_ledger" {
+	if roOnly.DatabaseURL != "" || roOnly.ReadOnlyDatabaseURL != "postgres://ro:ro_pw@192.0.2.60:5432/pigeons_ctd" {
 		t.Fatalf("expected DatabaseURL cleared and ReadOnlyDatabaseURL applied, got db=%q ro=%q", roOnly.DatabaseURL, roOnly.ReadOnlyDatabaseURL)
 	}
 	if roOnly.MQTTUsername != "" || roOnly.MQTTPassword != "" || roOnly.TLSInsecureSkipVerify || roOnly.MQTT.TLSInsecureSkipVerify ||
@@ -1311,12 +1311,12 @@ func TestApplyMeshProfileIsolation(t *testing.T) {
 
 	// 3. Overriding DatabaseURL clears inherited BrokerURL, RO URL, MQTT creds/TLS, MCPAuthToken, and Permissions.
 	dbOnly := ApplyMeshProfile(base, "db-mesh", MeshProfileConfig{
-		DatabaseURL: "postgres://admin:admin_pw@192.0.2.70:5432/edge_ledger",
+		DatabaseURL: "postgres://admin:admin_pw@192.0.2.70:5432/pigeons_ctd",
 	})
 	if dbOnly.BrokerURL != "" {
 		t.Fatalf("expected inherited BrokerURL cleared when unset on DatabaseURL-only profile, got %q", dbOnly.BrokerURL)
 	}
-	if dbOnly.DatabaseURL != "postgres://admin:admin_pw@192.0.2.70:5432/edge_ledger" || dbOnly.ReadOnlyDatabaseURL != "" {
+	if dbOnly.DatabaseURL != "postgres://admin:admin_pw@192.0.2.70:5432/pigeons_ctd" || dbOnly.ReadOnlyDatabaseURL != "" {
 		t.Fatalf("expected remote DatabaseURL applied and stale RO cleared, got db=%q ro=%q", dbOnly.DatabaseURL, dbOnly.ReadOnlyDatabaseURL)
 	}
 	if dbOnly.MQTTUsername != "" || dbOnly.MQTTPassword != "" || dbOnly.TLSInsecureSkipVerify ||
@@ -1371,8 +1371,8 @@ func TestMeshProfilePatchClearsStaleROAndWritesCanonicalNestedMQTT(t *testing.T)
 	skipTrue := true
 	existing := MeshProfileConfig{
 		BrokerURL:             "tls://192.0.2.10:8883",
-		DatabaseURL:           "postgres://admin:old_pw@192.0.2.10:5432/edge_ledger",
-		ReadOnlyDatabaseURL:   "postgres://pigeoncare_ro:old_ro_pw@192.0.2.10:5432/edge_ledger",
+		DatabaseURL:           "postgres://admin:old_pw@192.0.2.10:5432/pigeons_ctd",
+		ReadOnlyDatabaseURL:   "postgres://pigeoncare_ro:old_ro_pw@192.0.2.10:5432/pigeons_ctd",
 		MQTTUsername:          "legacy-user",
 		MQTTPassword:          "legacy-pass",
 		TLSCAFile:             "/etc/old-ca.pem",
@@ -1381,7 +1381,7 @@ func TestMeshProfilePatchClearsStaleROAndWritesCanonicalNestedMQTT(t *testing.T)
 		TLSInsecureSkipVerify: &skipTrue,
 	}
 
-	newDB := "postgres://admin:new_pw@192.0.2.20:5432/edge_ledger"
+	newDB := "postgres://admin:new_pw@192.0.2.20:5432/pigeons_ctd"
 	newUser := "nested-user"
 	newPass := "nested-pass"
 	newCA := "/etc/new-ca.pem"
@@ -1417,7 +1417,7 @@ func TestMeshProfilePatchClearsStaleROAndWritesCanonicalNestedMQTT(t *testing.T)
 	}
 
 	// Patching both DatabaseURL and ReadOnlyDatabaseURL preserves the new ReadOnlyDatabaseURL.
-	newRO := "postgres://pigeoncare_ro:new_ro_pw@192.0.2.20:5432/edge_ledger"
+	newRO := "postgres://pigeoncare_ro:new_ro_pw@192.0.2.20:5432/pigeons_ctd"
 	patchedBoth := MeshProfilePatch{
 		DatabaseURL:         &newDB,
 		ReadOnlyDatabaseURL: &newRO,
@@ -1431,8 +1431,8 @@ func TestMeshProfilePatchClearsStaleROAndWritesCanonicalNestedMQTT(t *testing.T)
 	wsPath := filepath.Join(dir, "pigeons.toml")
 	seed := `[meshes.target]
 broker_url = "tls://192.0.2.10:8883"
-database_url = "postgres://admin:old_pw@192.0.2.10:5432/edge_ledger"
-readonly_database_url = "postgres://pigeoncare_ro:old_ro_pw@192.0.2.10:5432/edge_ledger"
+database_url = "postgres://admin:old_pw@192.0.2.10:5432/pigeons_ctd"
+readonly_database_url = "postgres://pigeoncare_ro:old_ro_pw@192.0.2.10:5432/pigeons_ctd"
 mqtt_username = "legacy-user"
 mqtt_password = "legacy-pass"
 tls_ca_file = "/etc/old-ca.pem"
@@ -1801,29 +1801,29 @@ func TestWorkstationMathDatabaseURLDerivationAndMeshIsolation(t *testing.T) {
 	t.Setenv("PIGEONMATH_DB_URL", "")
 
 	// Loopback derives default dev usr_pigeonmath DSN.
-	loopback := deriveMathURL("postgres://pigeoncoop_admin:ctd_dev_password@127.0.0.1:5432/edge_ledger")
-	if loopback != "postgres://usr_pigeonmath:pigeonmath_dev_password@127.0.0.1:5432/edge_ledger" {
+	loopback := deriveMathURL("postgres://pigeoncoop_admin:ctd_dev_password@127.0.0.1:5432/pigeons_ctd")
+	if loopback != "postgres://usr_pigeonmath:pigeonmath_dev_password@127.0.0.1:5432/pigeons_ctd" {
 		t.Fatalf("unexpected loopback derived math URL: %q", loopback)
 	}
 
 	// Non-loopback without explicit password fails closed (returns empty).
-	remoteEmpty := deriveMathURL("postgres://pigeoncoop_admin:strong_pw@192.0.2.50:5432/edge_ledger")
+	remoteEmpty := deriveMathURL("postgres://pigeoncoop_admin:strong_pw@192.0.2.50:5432/pigeons_ctd")
 	if remoteEmpty != "" {
 		t.Fatalf("expected empty derived math URL for remote host without password env, got %q", remoteEmpty)
 	}
 
 	// Non-loopback with USR_PIGEONMATH_PASSWORD derives cleanly.
 	t.Setenv("USR_PIGEONMATH_PASSWORD", "remote_math_secret")
-	remoteWithPW := deriveMathURL("postgres://pigeoncoop_admin:strong_pw@192.0.2.50:5432/edge_ledger?sslmode=require")
-	if remoteWithPW != "postgres://usr_pigeonmath:remote_math_secret@192.0.2.50:5432/edge_ledger?sslmode=require" {
+	remoteWithPW := deriveMathURL("postgres://pigeoncoop_admin:strong_pw@192.0.2.50:5432/pigeons_ctd?sslmode=require")
+	if remoteWithPW != "postgres://usr_pigeonmath:remote_math_secret@192.0.2.50:5432/pigeons_ctd?sslmode=require" {
 		t.Fatalf("unexpected remote derived math URL: %q", remoteWithPW)
 	}
 
 	// MeshProfilePatch clears stale MathDatabaseURL when DatabaseURL changes without MathDatabaseURL.
-	newDB := "postgres://pigeoncoop_admin:new_pw@192.0.2.60:5432/edge_ledger"
+	newDB := "postgres://pigeoncoop_admin:new_pw@192.0.2.60:5432/pigeons_ctd"
 	base := MeshProfileConfig{
-		DatabaseURL:     "postgres://pigeoncoop_admin:old_pw@192.0.2.50:5432/edge_ledger",
-		MathDatabaseURL: "postgres://usr_pigeonmath:old_math@192.0.2.50:5432/edge_ledger",
+		DatabaseURL:     "postgres://pigeoncoop_admin:old_pw@192.0.2.50:5432/pigeons_ctd",
+		MathDatabaseURL: "postgres://usr_pigeonmath:old_math@192.0.2.50:5432/pigeons_ctd",
 	}
 	patched := (MeshProfilePatch{DatabaseURL: &newDB}).Apply(base)
 	if patched.MathDatabaseURL != "" {

@@ -211,7 +211,7 @@ func TestControlPlaneCoopStatusRedactsCredentialsAndReturnsError(t *testing.T) {
 	t.Cleanup(emb.Close)
 
 	credBrokerURL := strings.Replace(emb.LocalClientURL(), "tcp://", "tcp://mqttuser:supersecretmqtt@", 1)
-	deadDBURL := fmt.Sprintf("postgres://operator:supersecretdb@%s/edge_ledger", closedTCPAddr(t))
+	deadDBURL := fmt.Sprintf("postgres://operator:supersecretdb@%s/pigeons_ctd", closedTCPAddr(t))
 
 	dir := t.TempDir()
 	t.Setenv("PIGEONS_CURRENT_MESH_FILE", filepath.Join(dir, "current_mesh"))
