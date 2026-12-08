@@ -3,6 +3,7 @@ package observers
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -291,5 +292,172 @@ func TestSysfsDiscoveryCacheReuseReadErrorAndTTLExpiry(t *testing.T) {
 	cache.observeCooling(sysRoot, ev4)
 	if ev4.Metrics["cpu_temp_c"] != 91.0 || ev4.Metrics["cpu_fan_rpm"] != 2400 {
 		t.Fatalf("expected 5m TTL expiry to refresh caches and pick up hwmon2, got %+v", ev4.Metrics)
+	}
+}
+
+func TestObserveSysfsCoolingTachGlitchFilterOverflow(t *testing.T) {
+	sysRoot := t.TempDir()
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon0/name", "eswin_fan_control\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon0/pwm1", "130\n")
+
+	now := time.Unix(1_700_000_000, 0)
+	cache := newSysfsDiscoveryCache()
+	cache.now = func() time.Time { return now }
+
+	// Tick 1: Cold-start 50MHz divide-by-one counter overflow must be omitted while still preserving PWM.
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon0/fan1_input", "3000000000\n")
+	ev1 := core.NewCTDPayload("rv64-coop-01", "host-os", "active")
+	cache.observeCooling(sysRoot, ev1)
+	if _, hasRPM := ev1.Metrics["cpu_fan_rpm"]; hasRPM {
+		t.Fatalf("expected cold-start overflow RPM to be omitted, got %v", ev1.Metrics["cpu_fan_rpm"])
+	}
+	if got := ev1.Metrics["cpu_fan_pwm_pct"]; got != 51.0 {
+		t.Fatalf("expected cpu_fan_pwm_pct=51.0 preserved during cold-start tach overflow, got %v", got)
+	}
+	if got := ev1.Metrics["fan_tach_glitches_dropped"]; got != uint64(1) {
+		t.Fatalf("expected fan_tach_glitches_dropped=1, got %v", got)
+	}
+
+	// Tick 2: First valid reading establishes baseline immediately.
+	now = now.Add(5 * time.Second)
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon0/fan1_input", "3280\n")
+	ev2 := core.NewCTDPayload("rv64-coop-01", "host-os", "active")
+	cache.observeCooling(sysRoot, ev2)
+	if got := ev2.Metrics["cpu_fan_rpm"]; got != 3280 {
+		t.Fatalf("expected baseline cpu_fan_rpm=3280, got %v", got)
+	}
+
+	// Ticks 3 & 4: Consecutive counter overflows (1.6M then 3.0B) hold lastGoodRPM=3280 and increment counter.
+	for i, glitch := range []string{"1602136\n", "3000000000\n"} {
+		now = now.Add(5 * time.Second)
+		writeSysfsFile(t, sysRoot, "class/hwmon/hwmon0/fan1_input", glitch)
+		ev := core.NewCTDPayload("rv64-coop-01", "host-os", "active")
+		cache.observeCooling(sysRoot, ev)
+		if got := ev.Metrics["cpu_fan_rpm"]; got != 3280 {
+			t.Fatalf("overflow #%d: expected held cpu_fan_rpm=3280, got %v", i+1, got)
+		}
+		fans := ev.Metrics["fans_rpm"].(map[string]int)
+		if fans["eswin_fan_control:fan1"] != 3280 {
+			t.Fatalf("overflow #%d: expected filtered fans_rpm=3280, got %+v", i+1, fans)
+		}
+		wantGlitches := uint64(2 + i)
+		if got := ev.Metrics["fan_tach_glitches_dropped"]; got != wantGlitches {
+			t.Fatalf("overflow #%d: expected fan_tach_glitches_dropped=%d, got %v", i+1, wantGlitches, got)
+		}
+	}
+
+	// Tick 5: Normal reading resumes cleanly.
+	now = now.Add(5 * time.Second)
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon0/fan1_input", "3310\n")
+	ev5 := core.NewCTDPayload("rv64-coop-01", "host-os", "active")
+	cache.observeCooling(sysRoot, ev5)
+	if got := ev5.Metrics["cpu_fan_rpm"]; got != 3310 {
+		t.Fatalf("expected recovery cpu_fan_rpm=3310, got %v", got)
+	}
+}
+
+func TestObserveSysfsCoolingTachGlitchFilterHarmonicsAndDrops(t *testing.T) {
+	sysRoot := t.TempDir()
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon0/name", "eswin_fan_control\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon0/pwm1", "134\n")
+
+	now := time.Unix(1_700_000_000, 0)
+	cache := newSysfsDiscoveryCache()
+	cache.now = func() time.Time { return now }
+
+	tick := func(raw string) *core.CTDPayload {
+		now = now.Add(5 * time.Second)
+		writeSysfsFile(t, sysRoot, "class/hwmon/hwmon0/fan1_input", raw+"\n")
+		ev := core.NewCTDPayload("rv64-coop-01", "host-os", "active")
+		cache.observeCooling(sysRoot, ev)
+		return ev
+	}
+
+	// Establish baseline 3368 RPM.
+	if ev := tick("3368"); ev.Metrics["cpu_fan_rpm"] != 3368 {
+		t.Fatalf("unexpected baseline: %+v", ev.Metrics)
+	}
+
+	// 2x double-edge harmonic glitch (6759) is suppressed and reverts to 3372 on next tick.
+	if ev := tick("6759"); ev.Metrics["cpu_fan_rpm"] != 3368 {
+		t.Fatalf("expected 2x harmonic 6759 to be held at 3368, got %v", ev.Metrics["cpu_fan_rpm"])
+	}
+	if ev := tick("3372"); ev.Metrics["cpu_fan_rpm"] != 3372 || ev.Metrics["fan_tach_glitches_dropped"] != uint64(1) {
+		t.Fatalf("expected revert to 3372 with glitches=1, got %+v", ev.Metrics)
+	}
+
+	// Single-tick near-zero drop glitch (7 RPM) is suppressed and reverts to 3360.
+	if ev := tick("7"); ev.Metrics["cpu_fan_rpm"] != 3372 {
+		t.Fatalf("expected low-side glitch 7 to be held at 3372, got %v", ev.Metrics["cpu_fan_rpm"])
+	}
+	if ev := tick("3360"); ev.Metrics["cpu_fan_rpm"] != 3360 || ev.Metrics["fan_tach_glitches_dropped"] != uint64(2) {
+		t.Fatalf("expected revert to 3360 with glitches=2, got %+v", ev.Metrics)
+	}
+
+	// Single-tick 0.5x missed-edge glitch (1650 RPM) is suppressed and reverts to 3355.
+	if ev := tick("1650"); ev.Metrics["cpu_fan_rpm"] != 3360 {
+		t.Fatalf("expected 0.5x glitch 1650 to be held at 3360, got %v", ev.Metrics["cpu_fan_rpm"])
+	}
+	if ev := tick("3355"); ev.Metrics["cpu_fan_rpm"] != 3355 || ev.Metrics["fan_tach_glitches_dropped"] != uint64(3) {
+		t.Fatalf("expected revert to 3355 with glitches=3, got %+v", ev.Metrics)
+	}
+}
+
+func TestObserveSysfsCoolingTachGlitchFilterConfirmsRealTransitionsAndTTLExpiry(t *testing.T) {
+	sysRoot := t.TempDir()
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon0/name", "eswin_fan_control\n")
+
+	now := time.Unix(1_700_000_000, 0)
+	cache := newSysfsDiscoveryCache()
+	cache.now = func() time.Time { return now }
+
+	tick := func(raw string) *core.CTDPayload {
+		now = now.Add(5 * time.Second)
+		writeSysfsFile(t, sysRoot, "class/hwmon/hwmon0/fan1_input", raw+"\n")
+		ev := core.NewCTDPayload("rv64-coop-01", "host-os", "active")
+		cache.observeCooling(sysRoot, ev)
+		return ev
+	}
+
+	// Normal smooth ramp passes through with zero lag and zero glitch count.
+	for _, want := range []int{1500, 1800, 2400, 3280} {
+		ev := tick(strconv.Itoa(want))
+		if ev.Metrics["cpu_fan_rpm"] != want {
+			t.Fatalf("expected zero-lag ramp to %d, got %v", want, ev.Metrics["cpu_fan_rpm"])
+		}
+		if _, hasGlitch := ev.Metrics["fan_tach_glitches_dropped"]; hasGlitch {
+			t.Fatalf("did not expect glitches on normal ramp: %+v", ev.Metrics)
+		}
+	}
+
+	// Genuine fan stall (3280 -> 0 -> 0): held 1 tick, confirmed on tick 2 with 0 glitches.
+	if ev := tick("0"); ev.Metrics["cpu_fan_rpm"] != 3280 {
+		t.Fatalf("expected first 0-RPM tick to debounce at 3280, got %v", ev.Metrics["cpu_fan_rpm"])
+	}
+	evStall := tick("0")
+	if evStall.Metrics["cpu_fan_rpm"] != 0 {
+		t.Fatalf("expected second consecutive 0-RPM tick to confirm stall=0, got %v", evStall.Metrics["cpu_fan_rpm"])
+	}
+	if _, hasGlitch := evStall.Metrics["fan_tach_glitches_dropped"]; hasGlitch {
+		t.Fatalf("genuine confirmed stall must not increment glitch counter: %+v", evStall.Metrics)
+	}
+
+	// Genuine instant PWM slam (0 -> 5500 -> 5520): confirmed on tick 2 with 0 glitches.
+	if ev := tick("5500"); ev.Metrics["cpu_fan_rpm"] != 0 {
+		t.Fatalf("expected first jump from 0 to 5500 to debounce at 0, got %v", ev.Metrics["cpu_fan_rpm"])
+	}
+	evSlam := tick("5520")
+	if evSlam.Metrics["cpu_fan_rpm"] != 5520 {
+		t.Fatalf("expected second tick 5520 to confirm step transition, got %v", evSlam.Metrics["cpu_fan_rpm"])
+	}
+	if _, hasGlitch := evSlam.Metrics["fan_tach_glitches_dropped"]; hasGlitch {
+		t.Fatalf("genuine confirmed PWM slam must not increment glitch counter: %+v", evSlam.Metrics)
+	}
+
+	// Stale TTL expiry (>5m gap) accepts new reading immediately without debouncing against old state.
+	now = now.Add(6 * time.Minute)
+	evAfterTTL := tick("1200")
+	if evAfterTTL.Metrics["cpu_fan_rpm"] != 1200 {
+		t.Fatalf("expected immediate acceptance after >5m state TTL expiry, got %v", evAfterTTL.Metrics["cpu_fan_rpm"])
 	}
 }

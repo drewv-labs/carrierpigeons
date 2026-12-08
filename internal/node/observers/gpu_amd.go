@@ -211,7 +211,7 @@ func (c *amdSysfsCache) collectSamples(sysRoot, nodeID string) ([]*core.CTDPaylo
 				if card.hasFan1 {
 					if rpm, ok, rMissing := readSysfsFloatChecked(filepath.Join(card.hwmonDir, "fan1_input")); rMissing {
 						missingErr = true
-					} else if ok && rpm >= 0 {
+					} else if ok && rpm >= minValidFanRPM && rpm <= maxValidFanRPM {
 						ev.AddMetric("fan_rpm", int(rpm))
 					}
 				}

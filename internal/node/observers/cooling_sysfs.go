@@ -15,9 +15,14 @@ import (
 )
 
 const (
-	sysfsDiscoveryTTL = 5 * time.Minute
-	minValidTempC     = -40.0
-	maxValidTempC     = 150.0
+	sysfsDiscoveryTTL    = 5 * time.Minute
+	minValidTempC        = -40.0
+	maxValidTempC        = 150.0
+	minValidFanRPM       = 0
+	maxValidFanRPM       = 25000 // Rejects counter-capture overflows (e.g., 1.4M-3e9 RPM) while permitting 1U server blowers
+	fanSpikeAbsThreshold = 1200  // Minimum RPM jump before flagging an in-range delta as a suspect impulse
+	fanSpikeRelThreshold = 0.45  // Relative RPM jump (>45% of baseline) catching 2x double-edge & 0.5x missed-edge glitches
+	fanTachStateTTL      = 5 * time.Minute
 )
 
 // nonHostCoolingDrivers lists hwmon chip names and thermal_zone types belonging to discrete GPUs,
@@ -80,18 +85,37 @@ type cachedCoolingTopology struct {
 	coolingDevices []cachedCoolingDevice
 }
 
+type fanTachState struct {
+	hasLastGood   bool
+	lastGoodRPM   int
+	lastGoodAt    time.Time
+	hasPending    bool
+	pendingRPM    int
+	pendingAt     time.Time
+	glitchesTotal uint64
+}
+
+type rawFanReading struct {
+	sensor cachedFanSensor
+	rawRPM int
+	hasPWM bool
+	pwmPct float64
+}
+
 type sysfsDiscoveryCache struct {
-	mu       sync.Mutex
-	now      func() time.Time
-	thermals map[string]*cachedThermalTopology
-	coolings map[string]*cachedCoolingTopology
+	mu         sync.Mutex
+	now        func() time.Time
+	thermals   map[string]*cachedThermalTopology
+	coolings   map[string]*cachedCoolingTopology
+	tachStates map[string]*fanTachState
 }
 
 func newSysfsDiscoveryCache() *sysfsDiscoveryCache {
 	return &sysfsDiscoveryCache{
-		now:      time.Now,
-		thermals: make(map[string]*cachedThermalTopology),
-		coolings: make(map[string]*cachedCoolingTopology),
+		now:        time.Now,
+		thermals:   make(map[string]*cachedThermalTopology),
+		coolings:   make(map[string]*cachedCoolingTopology),
+		tachStates: make(map[string]*fanTachState),
 	}
 }
 
@@ -398,24 +422,117 @@ func observeSysfsCooling(sysRoot string, event *core.CTDPayload) {
 	defaultSysfsCache.observeCooling(sysRoot, event)
 }
 
+func isWithinFanStep(prev, next int) bool {
+	diff := next - prev
+	if diff < 0 {
+		diff = -diff
+	}
+	limit := int(math.Round(float64(prev) * fanSpikeRelThreshold))
+	if limit < fanSpikeAbsThreshold {
+		limit = fanSpikeAbsThreshold
+	}
+	return diff <= limit
+}
+
+// filterFanTachRPM suppresses hardware tachometer capture defects (counter-overflow spikes such as
+// 1.4M-3e9 RPM, 2x double-edge harmonics, and single-tick low-side drops) while allowing normal fan
+// ramps with zero lag and confirming real step changes / fan stalls on the second consecutive sample.
+func (c *sysfsDiscoveryCache) filterFanTachRPM(inputPath string, rawRPM int) (rpm int, ok bool, glitches uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	now := time.Now()
+	if c.now != nil {
+		now = c.now()
+	}
+	if c.tachStates == nil {
+		c.tachStates = make(map[string]*fanTachState)
+	}
+	st, exists := c.tachStates[inputPath]
+	if !exists {
+		st = &fanTachState{}
+		c.tachStates[inputPath] = st
+	}
+
+	if st.hasLastGood && now.Sub(st.lastGoodAt) > fanTachStateTTL {
+		st.hasLastGood = false
+		st.hasPending = false
+	}
+
+	// Stage 1: Hard physical bounds reject impossible counter-capture overflows before they touch history.
+	if rawRPM < minValidFanRPM || rawRPM > maxValidFanRPM {
+		st.glitchesTotal++
+		st.hasPending = false
+		if st.hasLastGood {
+			return st.lastGoodRPM, true, st.glitchesTotal
+		}
+		return 0, false, st.glitchesTotal
+	}
+
+	// Cold start: accept the first in-range reading immediately.
+	if !st.hasLastGood {
+		st.hasLastGood = true
+		st.lastGoodRPM = rawRPM
+		st.lastGoodAt = now
+		st.hasPending = false
+		return rawRPM, true, st.glitchesTotal
+	}
+
+	// Stage 2: In-range readings within the plausible per-tick ramp envelope pass through with zero lag.
+	if isWithinFanStep(st.lastGoodRPM, rawRPM) {
+		if st.hasPending {
+			// Prior suspect jump reverted back to baseline -> confirmed single-tick impulse glitch.
+			st.glitchesTotal++
+			st.hasPending = false
+		}
+		st.lastGoodRPM = rawRPM
+		st.lastGoodAt = now
+		return rawRPM, true, st.glitchesTotal
+	}
+
+	// Sharp step jump outside normal ramp bounds: confirm on two consecutive consistent samples
+	// (e.g., genuine fan stall to 0 RPM or instant manual PWM step), otherwise hold lastGoodRPM.
+	if st.hasPending && now.Sub(st.pendingAt) <= fanTachStateTTL && isWithinFanStep(st.pendingRPM, rawRPM) {
+		st.lastGoodRPM = rawRPM
+		st.lastGoodAt = now
+		st.hasPending = false
+		return rawRPM, true, st.glitchesTotal
+	}
+
+	if st.hasPending {
+		st.glitchesTotal++
+	}
+	st.hasPending = true
+	st.pendingRPM = rawRPM
+	st.pendingAt = now
+	return st.lastGoodRPM, true, st.glitchesTotal
+}
+
+func (c *sysfsDiscoveryCache) deleteTachState(inputPath string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.tachStates, inputPath)
+}
+
 func (c *sysfsDiscoveryCache) observeCooling(sysRoot string, event *core.CTDPayload) {
 	if event == nil || sysRoot == "" {
 		return
 	}
 
-	readPass := func(topo *cachedCoolingTopology) (bestCPU *fanCandidate, bestPWMOnly *float64, fansRPM map[string]int, coolingFallback *float64, missingErr bool) {
-		fansRPM = make(map[string]int)
+	readPass := func(topo *cachedCoolingTopology) (readings []rawFanReading, bestPWMOnly *float64, coolingFallback *float64, missingErr bool) {
+		readings = make([]rawFanReading, 0, len(topo.fans))
 
 		for _, f := range topo.fans {
 			rpmBytes, err := os.ReadFile(f.inputPath)
 			if err != nil {
 				if errors.Is(err, os.ErrNotExist) {
 					missingErr = true
+					c.deleteTachState(f.inputPath)
 				}
 				continue
 			}
 			rpm, err := strconv.Atoi(strings.TrimSpace(string(rpmBytes)))
-			if err != nil || rpm < 0 {
+			if err != nil {
 				continue
 			}
 
@@ -431,26 +548,12 @@ func (c *sysfsDiscoveryCache) observeCooling(sysRoot string, event *core.CTDPayl
 				}
 			}
 
-			prio := classifyCPUCoolerPriority(f.key, f.rawLabel, f.index, rpm, f.dedicatedChip)
-			cand := fanCandidate{
-				key:      f.key,
-				index:    f.index,
-				rpm:      rpm,
-				hasPWM:   hasPWM,
-				pwmPct:   pwmPct,
-				priority: prio,
-			}
-
-			if prio > 0 && isBetterCPUCandidate(&cand, bestCPU) {
-				cp := cand
-				bestCPU = &cp
-			}
-
-			// Record active, labeled, or dedicated controller fans while skipping
-			// unconnected 0-RPM Super I/O headers.
-			if rpm > 0 || f.rawLabel != "" || f.dedicatedChip {
-				fansRPM[f.key] = rpm
-			}
+			readings = append(readings, rawFanReading{
+				sensor: f,
+				rawRPM: rpm,
+				hasPWM: hasPWM,
+				pwmPct: pwmPct,
+			})
 		}
 
 		for _, pwmPath := range topo.pwmOnlyPaths {
@@ -466,34 +569,73 @@ func (c *sysfsDiscoveryCache) observeCooling(sysRoot string, event *core.CTDPayl
 			}
 		}
 
-		if bestCPU == nil || !bestCPU.hasPWM {
-			if bestPWMOnly == nil {
-				for _, cdev := range topo.coolingDevices {
-					pct, ok, devMissing := readCoolingDevicePct(cdev)
-					if devMissing {
-						missingErr = true
-						continue
-					}
-					if ok {
-						val := pct
-						coolingFallback = &val
-						break
-					}
+		if bestPWMOnly == nil {
+			for _, cdev := range topo.coolingDevices {
+				pct, ok, devMissing := readCoolingDevicePct(cdev)
+				if devMissing {
+					missingErr = true
+					continue
+				}
+				if ok {
+					val := pct
+					coolingFallback = &val
+					break
 				}
 			}
 		}
 
-		return bestCPU, bestPWMOnly, fansRPM, coolingFallback, missingErr
+		return readings, bestPWMOnly, coolingFallback, missingErr
 	}
 
 	topo, refreshed := c.getCoolings(sysRoot, false)
-	bestCPU, bestPWMOnly, fansRPM, coolingFallback, missingErr := readPass(topo)
+	readings, bestPWMOnly, coolingFallback, missingErr := readPass(topo)
 	if missingErr && !refreshed {
 		topo, _ = c.getCoolings(sysRoot, true)
-		bestCPU, bestPWMOnly, fansRPM, coolingFallback, missingErr = readPass(topo)
+		readings, bestPWMOnly, coolingFallback, missingErr = readPass(topo)
 	}
 	if missingErr {
 		c.markCoolingsDirty(sysRoot)
+	}
+
+	var (
+		bestCPU            *fanCandidate
+		bestCPUFallbackPWM *float64
+		totalGlitches      uint64
+	)
+	fansRPM := make(map[string]int, len(readings))
+
+	for _, r := range readings {
+		f := r.sensor
+		rpm, ok, glitches := c.filterFanTachRPM(f.inputPath, r.rawRPM)
+		totalGlitches += glitches
+		if !ok {
+			if r.hasPWM && bestCPUFallbackPWM == nil && classifyCPUCoolerPriority(f.key, f.rawLabel, f.index, 0, f.dedicatedChip) > 0 {
+				val := r.pwmPct
+				bestCPUFallbackPWM = &val
+			}
+			continue
+		}
+
+		prio := classifyCPUCoolerPriority(f.key, f.rawLabel, f.index, rpm, f.dedicatedChip)
+		cand := fanCandidate{
+			key:      f.key,
+			index:    f.index,
+			rpm:      rpm,
+			hasPWM:   r.hasPWM,
+			pwmPct:   r.pwmPct,
+			priority: prio,
+		}
+
+		if prio > 0 && isBetterCPUCandidate(&cand, bestCPU) {
+			cp := cand
+			bestCPU = &cp
+		}
+
+		// Record active, labeled, or dedicated controller fans while skipping
+		// unconnected 0-RPM Super I/O headers.
+		if rpm > 0 || f.rawLabel != "" || f.dedicatedChip {
+			fansRPM[f.key] = rpm
+		}
 	}
 
 	hasPWMMetric := false
@@ -504,6 +646,9 @@ func (c *sysfsDiscoveryCache) observeCooling(sysRoot string, event *core.CTDPayl
 			event.AddMetric("cpu_fan_pwm_pct", bestCPU.pwmPct)
 			hasPWMMetric = true
 		}
+	} else if bestCPUFallbackPWM != nil {
+		event.AddMetric("cpu_fan_pwm_pct", *bestCPUFallbackPWM)
+		hasPWMMetric = true
 	}
 	if !hasPWMMetric && bestPWMOnly != nil {
 		event.AddMetric("cpu_fan_pwm_pct", *bestPWMOnly)
@@ -512,6 +657,9 @@ func (c *sysfsDiscoveryCache) observeCooling(sysRoot string, event *core.CTDPayl
 
 	if len(fansRPM) > 0 {
 		event.AddMetric("fans_rpm", fansRPM)
+	}
+	if totalGlitches > 0 {
+		event.AddMetric("fan_tach_glitches_dropped", totalGlitches)
 	}
 
 	// Fallback to /sys/class/thermal/cooling_device* for kernel-governed PWM/GPIO fans
