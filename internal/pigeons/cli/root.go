@@ -101,6 +101,10 @@ func loadWorkstationConfigForBrand(cfgPath, meshName string, instanceBrand brand
 	return loaded, nil
 }
 
+func isConfiglessCommand(cmd *cobra.Command) bool {
+	return cmd != nil && cmd.Name() == "branch"
+}
+
 func isMeshManagementCommand(cmd *cobra.Command) bool {
 	if cmd == nil {
 		return false
@@ -120,6 +124,9 @@ var rootCmd = &cobra.Command{
 	Short: "CarrierPigeons Control Plane CLI & TUI",
 	Long:  "Manage heterogeneous telemetry meshes (RISC-V, ARM64, x86), node tags, remote Runners, PigeonMath views, and PigeonCare diagnostics.",
 	PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
+		if isConfiglessCommand(cmd) {
+			return nil
+		}
 		cfgPath, meshName := persistentConfigFlags(cmd)
 		loaded, err := loadWorkstationConfigForBrand(cfgPath, meshName, brand.Default(), isMeshManagementCommand(cmd))
 		if err != nil {
@@ -538,7 +545,7 @@ func launchDashboard(ctx context.Context, initialTab tui.TabID, focusReq, faultC
 
 func isContextAwareCommand(src *cobra.Command) bool {
 	switch src {
-	case rootCmd, tuiCmd,
+	case rootCmd, tuiCmd, branchCmd,
 		connectCmd, disconnectCmd, meshCmd, meshListCmd, meshCurrentCmd,
 		careCmd,
 		coopCmd, coopStatusCmd, coopMigrateCmd, coopProvisionRolesCmd, coopActivityCmd, coopPruneCmd,
@@ -713,6 +720,9 @@ func cloneCommandTree(src *cobra.Command, state *cliState, isRoot bool) *cobra.C
 		dst.Use = state.brand.CLIName
 		dst.Short = fmt.Sprintf("%s: The %s Control Plane CLI & TUI", state.brand.CLIName, state.brand.ProductName)
 		dst.PersistentPreRunE = func(cmd *cobra.Command, _ []string) error {
+			if isConfiglessCommand(cmd) {
+				return nil
+			}
 			cfgPath, meshName := persistentConfigFlags(cmd)
 			loaded, err := loadWorkstationConfigForBrand(cfgPath, meshName, state.baseBrand, isMeshManagementCommand(cmd))
 			if err != nil {

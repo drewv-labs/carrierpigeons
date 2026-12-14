@@ -3,17 +3,28 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
+	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 
+	"github.com/drewv-labs/carrierpigeons/pkg/buildinfo"
 	"github.com/drewv-labs/carrierpigeons/pkg/config"
 	"github.com/drewv-labs/carrierpigeons/pkg/core"
 	"github.com/drewv-labs/carrierpigeons/pkg/edge"
 )
 
 func main() {
+	if handled, err := buildinfo.HandleBranchSubcommand(os.Args[1:], "pigeoneer", os.Stdout); handled {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	var (
 		cfgPath   = flag.String("config", "", "Path to pigeoneer.toml")
 		nodeID    = flag.String("node-id", "", "Override node_id")

@@ -67,7 +67,8 @@ jobs:
           GOARCH: ${{ matrix.goarch }}
         run: |
           mkdir -p dist
-          LDFLAGS="-s -w"
+          GIT_SHA="$(git rev-parse --short=7 HEAD)"
+          LDFLAGS="-s -w -X github.com/drewv-labs/carrierpigeons/pkg/buildinfo.Commit=${GIT_SHA}"
           EXT=""
           if [ "${{ matrix.goos }}" = "windows" ]; then
             EXT=".exe"

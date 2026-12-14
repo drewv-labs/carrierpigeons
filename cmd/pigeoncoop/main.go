@@ -3,17 +3,28 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log"
+	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 
+	"github.com/drewv-labs/carrierpigeons/pkg/buildinfo"
 	"github.com/drewv-labs/carrierpigeons/pkg/config"
 	"github.com/drewv-labs/carrierpigeons/pkg/coop"
 	"github.com/drewv-labs/carrierpigeons/pkg/core"
 )
 
 func main() {
+	if handled, err := buildinfo.HandleBranchSubcommand(os.Args[1:], "pigeoncoop", os.Stdout); handled {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	var (
 		cfgPath        = flag.String("config", "", "Path to pigeoncoop.toml")
 		meshName       = flag.String("mesh-name", "", "Override MNS mesh name (RFC 1123 lowercase kebab-case)")

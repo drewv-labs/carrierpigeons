@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -15,6 +16,7 @@ import (
 	"github.com/drewv-labs/carrierpigeons/pkg/adapters/db"
 	"github.com/drewv-labs/carrierpigeons/pkg/adapters/llm"
 	"github.com/drewv-labs/carrierpigeons/pkg/brand"
+	"github.com/drewv-labs/carrierpigeons/pkg/buildinfo"
 	"github.com/drewv-labs/carrierpigeons/pkg/config"
 	"github.com/drewv-labs/carrierpigeons/pkg/mcpserver"
 )
@@ -34,7 +36,13 @@ func run(args []string) error {
 	return runWithContext(ctx, args)
 }
 
+var stdoutWriter io.Writer = os.Stdout
+
 func runWithContext(ctx context.Context, args []string) error {
+	if handled, err := buildinfo.HandleBranchSubcommand(args, "pigeonmcp", stdoutWriter); handled {
+		return err
+	}
+
 	fs := flag.NewFlagSet("pigeonmcp", flag.ContinueOnError)
 	var (
 		cfgPath            = fs.String("config", "", "Optional path to pigeons.toml")

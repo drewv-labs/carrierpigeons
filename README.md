@@ -77,6 +77,7 @@ Transitioning beyond passive logging, CarrierPigeons pairs continuous hardware o
   ```
 * **Fleet Inspection & Hub-Authoritative Tagging:**
   ```sh
+  pigeons branch               # Print short git commit hash of this binary
   pigeons ps                   # Fleet liveness & health check (-v for metrics, --add-support for PigeonCare triage)
   pigeons list --tag riscv64   # List registered nodes filtered by tag
   pigeons node rv64-compute-01 # Inspect latest telemetry & tags for a single node
