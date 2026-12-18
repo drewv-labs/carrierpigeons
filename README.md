@@ -133,19 +133,19 @@ Because `pigeoneer` links only the Go standard library, `BurntSushi/toml`, and `
 
 | Metric / State | Estimated Footprint | Architectural Notes |
 | :--- | :--- | :--- |
-| **Static Binary (`CGO_ENABLED=0 -s -w`)** | **~6.0 – 6.5 MiB** | Zero dynamic `libc` or CGO dependencies across `riscv64`, `arm64`, and `amd64`. |
-| **Steady-State RSS (Online)** | **~8 – 12 MiB** | Go runtime, mapped read-only text pages, persistent MQTT socket buffers, and default 4 MiB minimum heap target (`GOGC=100`). |
-| **Variable Offline Ring Spool** | **~8 KiB – 80 KiB** | Configurable `spool_capacity` (`1,000`–`10,000` slots) circular pointer ring buffer with `O(1)` oldest-event eviction. |
-| **Worst-Case RSS (Spool Saturated)** | **~16 – 24 MiB** | Full offline backlog (~7–14 hours at 5s intervals). Can be hard-capped on constrained routers via `GOMEMLIMIT=16MiB` and `spool_capacity = 1000`. |
+| **Static Binary (CGO_ENABLED=0 -s -w)** | **~6.0 – 6.5 MiB** | Zero dynamic libc or CGO dependencies across riscv64, arm64, and amd64. |
+| **Steady-State RSS (Online)** | **~8 – 12 MiB** | Go runtime, mapped read-only text pages, persistent MQTT socket buffers, and default 4 MiB minimum heap target (GOGC=100). |
+| **Variable Offline Ring Spool** | **~8 KiB – 80 KiB** | Configurable spool_capacity (1,000–10,000 slots) circular pointer ring buffer with O(1) oldest-event eviction. |
+| **Worst-Case RSS (Spool Saturated)** | **~16 – 24 MiB** | Full offline backlog (~7–14 hours at 5s intervals). Can be hard-capped on constrained routers via GOMEMLIMIT=16MiB and spool_capacity = 1000. |
 
 ### CPU Profile (5s Poll Interval)
 
 | Target Profile | Estimated CPU | Observer Mechanism |
 | :--- | :--- | :--- |
-| **Headless Linux / RISC-V SBCs** | **`< 0.05% – 0.15%` (1 hart)** | Zero subprocess forks; reads `/proc/loadavg`, `/proc/meminfo`, `/proc/net/dev`, `/sys/class/thermal`, `/sys/class/hwmon` (CPU cooler RPM & PWM), and Coral `/sys/class/apex` directly in-process. |
-| **OpenWrt Routers** | **`< 0.05% – 0.15%` (1 core)** | Zero subprocess forks; reads `/proc/uptime`, `/proc/loadavg`, `/proc/meminfo`, `/proc/net/dev` (including `br-lan` bridges), and `/sys` thermal/fan sensors directly in-process. |
-| **Discrete GPU / Hailo NPU Nodes** | **`~0.5% – 2.5%` (1 core)** | Driven by vendor CLI subprocess startup (`nvidia-smi`, `rocm-smi`, `hailortcli`); Intel GPUs use a single persistent `intel_gpu_top` JSON stream (`~0.1% – 0.3%`). |
-| **Active `SyntheticComputeRnr` / `benchmark`** | **`100% × NumCPU()`** | On-demand CPU-only synthetic stress workload (`sha256` burn) with near-zero heap allocation; completely idle unless explicitly dispatched (GPU/NPU burn kernels are not yet implemented). |
+| **Headless Linux / RISC-V SBCs** | **< 0.05% – 0.15% (1 hart)** | Zero subprocess forks; reads /proc/loadavg, /proc/meminfo, /proc/net/dev, /sys/class/thermal, /sys/class/hwmon (CPU cooler RPM & PWM), and Coral /sys/class/apex directly in-process. |
+| **OpenWrt Routers** | **< 0.05% – 0.15% (1 core)** | Zero subprocess forks; reads /proc/uptime, /proc/loadavg, /proc/meminfo, /proc/net/dev (including br-lan bridges), and /sys thermal/fan sensors directly in-process. |
+| **Discrete GPU / Hailo NPU Nodes** | **~0.5% – 2.5% (1 core)** | Driven by vendor CLI subprocess startup (nvidia-smi, rocm-smi, hailortcli); Intel GPUs use a single persistent intel_gpu_top JSON stream (~0.1% – 0.3%). |
+| **Active SyntheticComputeRnr / benchmark** | **100% × NumCPU()** | On-demand CPU-only synthetic stress workload (sha256 burn) with near-zero heap allocation; completely idle unless explicitly dispatched (GPU/NPU burn kernels are not yet implemented). |
 
 <br>
 
