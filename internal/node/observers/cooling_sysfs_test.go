@@ -191,6 +191,41 @@ func TestObserveSysfsThermalsFiltersNonHostThermalZoneTypes(t *testing.T) {
 	}
 }
 
+func TestObserveSysfsThermalsCorePVTUltraRISCPriority(t *testing.T) {
+	sysRoot := t.TempDir()
+	// Generic ACPI thermal zone (priority 3 as thermal_zone0) should lose to on-die PVT hwmon (priority 4).
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone0/type", "acpitz\n")
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone0/temp", "65000\n")
+	// NVMe and discrete Tenstorrent Blackhole accelerator must be ignored.
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon0/name", "nvme\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon0/temp1_input", "31000\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon1/name", "blackhole\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon1/temp1_input", "88000\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon1/fan1_input", "1528\n")
+	// UltraRISC UR-DP1000 on-die corepvt_ultrarisc hwmon exposing multi-core die sensors.
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon2/name", "corepvt_ultrarisc\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon2/temp1_label", "Core temp0\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon2/temp1_input", "41250\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon2/temp2_label", "Core temp1\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon2/temp2_input", "43240\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon2/in0_label", "Cluster0 voltage\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon2/in0_input", "845\n")
+
+	ev := core.NewCTDPayload("rv64-compute-01", "host-os", "active")
+	observeSysfsThermals(sysRoot, ev)
+	observeSysfsCooling(sysRoot, ev)
+
+	if got := ev.Metrics["cpu_temp_c"]; got != 43.2 {
+		t.Fatalf("expected cpu_temp_c=43.2 from corepvt_ultrarisc peak die sensor, got %v", got)
+	}
+	if got := ev.Metrics["soc_temp_c"]; got != 43.2 {
+		t.Fatalf("expected soc_temp_c=43.2 from corepvt_ultrarisc peak die sensor, got %v", got)
+	}
+	if _, hasFan := ev.Metrics["cpu_fan_rpm"]; hasFan {
+		t.Fatalf("expected discrete accelerator fan to be excluded from host cpu_fan_rpm, got %v", ev.Metrics["cpu_fan_rpm"])
+	}
+}
+
 func TestObserveSysfsThermalsIgnoresFaultyHwmonSensors(t *testing.T) {
 	sysRoot := t.TempDir()
 	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon0/name", "coretemp\n")

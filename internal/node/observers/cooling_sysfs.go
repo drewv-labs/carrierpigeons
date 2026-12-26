@@ -198,7 +198,7 @@ func discoverThermalTopology(sysRoot string, now time.Time) *cachedThermalTopolo
 		})
 	}
 
-	// 2. Scan /sys/class/hwmon/hwmon*/temp*_input (catches StarFive JH7110 sfctemp, Intel coretemp, AMD k10temp)
+	// 2. Scan /sys/class/hwmon/hwmon*/temp*_input (catches StarFive JH7110 sfctemp, UltraRISC corepvt_ultrarisc, ESWIN PVT, Intel coretemp, AMD k10temp)
 	hwmonDirs, _ := filepath.Glob(filepath.Join(sysRoot, "class", "hwmon", "hwmon*"))
 	slices.Sort(hwmonDirs)
 	for _, hwDir := range hwmonDirs {
@@ -209,8 +209,10 @@ func discoverThermalTopology(sysRoot string, now time.Time) *cachedThermalTopolo
 		}
 		chipPrio := 1
 		switch {
-		case chip == "coretemp" || chip == "k10temp" || chip == "zenpower" || chip == "sfctemp" || chip == "pvt" ||
-			strings.Contains(chip, "cpu") || strings.Contains(chip, "soc") || strings.Contains(chip, "eswin"):
+		case chip == "coretemp" || chip == "k10temp" || chip == "zenpower" || chip == "sfctemp" ||
+			strings.Contains(chip, "pvt") || strings.Contains(chip, "cpu") ||
+			strings.Contains(chip, "soc") || strings.Contains(chip, "eswin") ||
+			strings.Contains(chip, "ultrarisc"):
 			chipPrio = 4
 		}
 		tempInputs, _ := filepath.Glob(filepath.Join(hwDir, "temp*_input"))
@@ -368,8 +370,8 @@ func (c *sysfsDiscoveryCache) markCoolingsDirty(sysRoot string) {
 }
 
 // observeSysfsThermals inspects /sys/class/thermal/thermal_zone* and /sys/class/hwmon/hwmon*/temp*_input
-// in-process with zero subprocess forks, emitting CPU/SoC temperatures across RISC-V (StarFive sfctemp, ESWIN),
-// ARM64, and x86 (Intel coretemp, AMD k10temp/zenpower).
+// in-process with zero subprocess forks, emitting CPU/SoC temperatures across RISC-V (StarFive sfctemp,
+// UltraRISC corepvt_ultrarisc, ESWIN PVT), ARM64, and x86 (Intel coretemp, AMD k10temp/zenpower).
 func observeSysfsThermals(sysRoot string, event *core.CTDPayload) {
 	defaultSysfsCache.observeThermals(sysRoot, event)
 }
