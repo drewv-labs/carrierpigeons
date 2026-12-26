@@ -22,7 +22,7 @@
 ![Arch](https://img.shields.io/badge/Arch-riscv64%20|%20arm64%20|%20x86-blue)  
 ![OS](https://img.shields.io/badge/OS-UNIX%20|%20MacOS%20|%20OpenWrt%20|%20Windows-blue)  
 ![GPU](https://img.shields.io/badge/GPU-Nvidia%20|%20AMD%20|%20Apple%20|%20Intel-blue)  
-![NPU](https://img.shields.io/badge/NPU-Hailo%20|%20Google_Coral%20|%20Apple_ANE-blue)  
+![NPU](https://img.shields.io/badge/NPU-Tenstorrent%20|%20Hailo%20|%20Google_Coral%20|%20Apple_ANE-blue)  
 
 </div>
 
@@ -53,7 +53,7 @@ Transitioning beyond passive logging, CarrierPigeons pairs continuous hardware o
 </div>
 
 🚀 **Pigeoneer (`cmd/pigeoneer` / `pkg/edge`) — Configurable Edge Observer + Runner Daemon**
-* **Self-Aware Hardware Detection:** Auto-detects RISC-V/ARM/x86 host sensors, CPU cooler RPM/PWM (`/sys/class/hwmon` & `cooling_device*`), OpenWrt zero-fork `/proc` & `/sys`, macOS SMC/ANE, Nvidia/AMD/Intel GPUs, and Hailo/Coral NPUs.
+* **Self-Aware Hardware Detection:** Auto-detects RISC-V/ARM/x86 host sensors, CPU cooler RPM/PWM (`/sys/class/hwmon` & `cooling_device*`), OpenWrt zero-fork `/proc` & `/sys`, macOS SMC/ANE, Nvidia/AMD/Intel GPUs, and Tenstorrent (Blackhole/Wormhole/Grayskull)/Hailo/Coral NPUs.
 * **Variable Ring-Buffer Spool:** Configurable `spool_capacity` circular ring buffer evicts oldest frames in `O(1)` when `PigeonCoop` is unreachable without blocking observers or leaking heap memory.
 * **Node Tagging:** Publishes hardware architecture and boot tags (`riscv64`, `compute-bench`, `npu-node`, etc.) on connect, merged with operator-assigned tags on the hub.
 

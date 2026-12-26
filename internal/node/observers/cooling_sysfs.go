@@ -39,6 +39,10 @@ var nonHostCoolingDrivers = map[string]bool{
 	"drivetemp":   true,
 	"iwlwifi_1":   true,
 	"mt7915_phy0": true,
+	"blackhole":   true,
+	"wormhole":    true,
+	"grayskull":   true,
+	"tenstorrent": true,
 }
 
 type fanCandidate struct {

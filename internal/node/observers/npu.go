@@ -34,5 +34,13 @@ func observeNPU(ctx context.Context, pub core.TelemetryPublisher, nodeID string)
 			observeNPUCoral(ctx, pub, nodeID)
 		}()
 	}
+	if hasSysfsTenstorrent("/sys") {
+		log.Println("[NPU Observer] Tenstorrent sysfs accelerator detected. Booting zero-fork sysfs observer.")
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			observeNPUTenstorrent(ctx, pub, nodeID)
+		}()
+	}
 	wg.Wait()
 }
