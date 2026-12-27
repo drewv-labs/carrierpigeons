@@ -496,3 +496,51 @@ func TestObserveSysfsCoolingTachGlitchFilterConfirmsRealTransitionsAndTTLExpiry(
 		t.Fatalf("expected immediate acceptance after >5m state TTL expiry, got %v", evAfterTTL.Metrics["cpu_fan_rpm"])
 	}
 }
+
+func TestObserveSysfsSpacemiTK3ClusterThermalsAndSplitFanPWM(t *testing.T) {
+	sysRoot := t.TempDir()
+
+	// SpacemiT K3 exposes thermal_top/vpu/gpu plus 4 CPU hart clusters (cluster0..3).
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone0/type", "thermal_top\n")
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone0/temp", "29000\n")
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone1/type", "thermal_vpu\n")
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone1/temp", "27000\n")
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone2/type", "thermal_gpu\n")
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone2/temp", "30000\n")
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone3/type", "thermal_cluster0\n")
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone3/temp", "31400\n")
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone4/type", "thermal_cluster1\n")
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone4/temp", "28000\n")
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone5/type", "thermal_cluster2\n")
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone5/temp", "30100\n")
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone6/type", "thermal_cluster3\n")
+	writeSysfsFile(t, sysRoot, "class/thermal/thermal_zone6/temp", "28500\n")
+
+	// Split fan tachometer (cros_ec) and PWM duty controller (pwmfan) as seen on Milk-V Jupiter 2.
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon7/name", "cros_ec\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon7/fan1_input", "1743\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon8/name", "pwmfan\n")
+	writeSysfsFile(t, sysRoot, "class/hwmon/hwmon8/pwm1", "60\n")
+
+	cache := newSysfsDiscoveryCache()
+	ev := core.NewCTDPayload("rv64-k3-01", "host-os", "active")
+	cache.observeThermals(sysRoot, ev)
+	cache.observeCooling(sysRoot, ev)
+
+	if got := ev.Metrics["cpu_temp_c"]; got != 31.4 {
+		t.Fatalf("expected hottest CPU cluster thermal_cluster0=31.4 over thermal_top=29.0, got %v", got)
+	}
+	if got := ev.Metrics["soc_temp_c"]; got != 31.4 {
+		t.Fatalf("expected soc_temp_c=31.4, got %v", got)
+	}
+	if got := ev.Metrics["cpu_fan_rpm"]; got != 1743 {
+		t.Fatalf("expected cpu_fan_rpm=1743 from cros_ec, got %v", got)
+	}
+	if got := ev.Metrics["cpu_fan_pwm_pct"]; got != 23.5 {
+		t.Fatalf("expected cpu_fan_pwm_pct=23.5 from split pwmfan hwmon, got %v", got)
+	}
+	fans, ok := ev.Metrics["fans_rpm"].(map[string]int)
+	if !ok || fans["cros_ec:fan1"] != 1743 {
+		t.Fatalf("expected fans_rpm[cros_ec:fan1]=1743, got %#v", ev.Metrics["fans_rpm"])
+	}
+}

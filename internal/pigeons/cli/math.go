@@ -156,10 +156,49 @@ var mathCreateCmd = &cobra.Command{
 	},
 }
 
+var mathMetricsCmd = &cobra.Command{
+	Use:   "metrics <node_id> <component>",
+	Short: "List sorted distinct JSONB metric keys for a (node_id, component) pair via pmf_show_component_metrics",
+	Args:  cobra.ExactArgs(2),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		parentCtx := cmd.Context()
+		if parentCtx == nil {
+			parentCtx = context.Background()
+		}
+		ctx, cancel := context.WithTimeout(parentCtx, 8*time.Second)
+		defer cancel()
+
+		state := cliStateFromCommand(cmd)
+		cfg := state.wsCfg
+		out := cmd.OutOrStdout()
+
+		store, err := openReadStoreForConfig(ctx, cfg, strings.ToLower(cfg.Brand.MathName)+"-metrics")
+		if err != nil {
+			return err
+		}
+		defer store.Close()
+
+		eng := pigeonmath.NewEngineWithSchema(store, cfg.Brand.MathSchema)
+		keys, err := eng.ShowComponentMetrics(ctx, args[0], args[1])
+		if err != nil {
+			return err
+		}
+		if len(keys) == 0 {
+			fmt.Fprintf(out, "No metric keys found for %s / %s.\n", args[0], args[1])
+			return nil
+		}
+		for _, k := range keys {
+			fmt.Fprintln(out, k)
+		}
+		return nil
+	},
+}
+
 func init() {
 	rootCmd.AddCommand(mathCmd)
 	mathCmd.AddCommand(mathListCmd)
 	mathCmd.AddCommand(mathInspectCmd)
 	mathCmd.AddCommand(mathCreateCmd)
+	mathCmd.AddCommand(mathMetricsCmd)
 	mathCreateCmd.Flags().Bool("no-optimize", false, "Skip LLM query optimization and certify raw SQL directly")
 }

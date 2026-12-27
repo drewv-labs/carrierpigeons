@@ -550,7 +550,7 @@ func isContextAwareCommand(src *cobra.Command) bool {
 		careCmd,
 		coopCmd, coopStatusCmd, coopMigrateCmd, coopProvisionRolesCmd, coopActivityCmd, coopPruneCmd,
 		listCmd,
-		mathCmd, mathListCmd, mathInspectCmd, mathCreateCmd,
+		mathCmd, mathListCmd, mathInspectCmd, mathCreateCmd, mathMetricsCmd,
 		nodeCmd,
 		psCmd,
 		runCmd,

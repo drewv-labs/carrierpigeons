@@ -187,7 +187,7 @@ func discoverThermalTopology(sysRoot string, now time.Time) *cachedThermalTopolo
 		}
 		tzType := strings.ToLower(strings.TrimSpace(string(typeRaw)))
 		prio := 2
-		if strings.Contains(tzType, "cpu") || strings.Contains(tzType, "soc") || strings.Contains(tzType, "x86_pkg") || strings.Contains(tzType, "tctl") {
+		if strings.Contains(tzType, "cpu") || strings.Contains(tzType, "soc") || strings.Contains(tzType, "x86_pkg") || strings.Contains(tzType, "tctl") || strings.Contains(tzType, "cluster") {
 			prio = 4
 		} else if i == 0 {
 			prio = 3
@@ -211,8 +211,8 @@ func discoverThermalTopology(sysRoot string, now time.Time) *cachedThermalTopolo
 		switch {
 		case chip == "coretemp" || chip == "k10temp" || chip == "zenpower" || chip == "sfctemp" ||
 			strings.Contains(chip, "pvt") || strings.Contains(chip, "cpu") ||
-			strings.Contains(chip, "soc") || strings.Contains(chip, "eswin") ||
-			strings.Contains(chip, "ultrarisc"):
+			strings.Contains(chip, "soc") || strings.Contains(chip, "cluster") ||
+			strings.Contains(chip, "eswin") || strings.Contains(chip, "ultrarisc"):
 			chipPrio = 4
 		}
 		tempInputs, _ := filepath.Glob(filepath.Join(hwDir, "temp*_input"))

@@ -378,6 +378,9 @@ func TestEngineNilStoreGuards(t *testing.T) {
 		if _, err := eng.FetchDashboardSnapshot(context.Background(), 30); err == nil {
 			t.Fatal("expected FetchDashboardSnapshot error on nil store")
 		}
+		if _, err := eng.ShowComponentMetrics(context.Background(), "rv64-compute-01", "host-os"); err == nil {
+			t.Fatal("expected ShowComponentMetrics error on nil store")
+		}
 	}
 }
 
@@ -555,6 +558,7 @@ func TestSQLOptimizerSystemPromptIndexes(t *testing.T) {
 		"idx_ledger_ingested_brin",
 		"BRIN on event_timestamp",
 		"BRIN on ingested_at",
+		"pigeonmath.pmf_show_component_metrics",
 	}
 	for _, tok := range requiredTokens {
 		if !strings.Contains(sqlOptimizerSystemPrompt, tok) {
@@ -836,4 +840,49 @@ func TestSubmitAndCertifyPMVPreservesExistingCertifiedRowBeforeValidationPasses(
 			t.Fatalf("expected updated materialized SQL, got %q", store.materialized["pmv_live_health"])
 		}
 	})
+}
+
+func TestShowComponentMetricsQueryAndValidation(t *testing.T) {
+	store := newFakeAgentSafeStore()
+	store.sampleRows = []map[string]any{
+		{"metrics": []any{"cpu_temp_c", "load_1m", "mem_used_mb"}},
+	}
+	eng := NewEngineWithSchema(store, "custom_math")
+
+	keys, err := eng.ShowComponentMetrics(context.Background(), "rv64-compute-01", "host-os")
+	if err != nil {
+		t.Fatalf("ShowComponentMetrics failed: %v", err)
+	}
+	if len(keys) != 3 || keys[0] != "cpu_temp_c" || keys[1] != "load_1m" || keys[2] != "mem_used_mb" {
+		t.Fatalf("unexpected decoded metric keys: %#v", keys)
+	}
+	if len(store.probeQueries) != 1 || store.probeQueries[0] != "SELECT custom_math.pmf_show_component_metrics($1, $2) AS metrics" {
+		t.Fatalf("unexpected SQL query: %#v", store.probeQueries)
+	}
+	if len(store.probeArgs) != 1 || len(store.probeArgs[0]) != 2 || store.probeArgs[0][0] != "rv64-compute-01" || store.probeArgs[0][1] != "host-os" {
+		t.Fatalf("unexpected SQL args: %#v", store.probeArgs)
+	}
+
+	// Supports []string return values as well as empty results.
+	store.sampleRows = []map[string]any{{"metrics": []string{"rx_bytes", "tx_bytes"}}}
+	keys, err = eng.ShowComponentMetrics(context.Background(), "rv64-compute-01", "net-end0")
+	if err != nil || len(keys) != 2 || keys[0] != "rx_bytes" || keys[1] != "tx_bytes" {
+		t.Fatalf("expected []string decode to succeed, got keys=%#v err=%v", keys, err)
+	}
+
+	store.sampleRows = []map[string]any{{"metrics": nil}}
+	keys, err = eng.ShowComponentMetrics(context.Background(), "rv64-compute-01", "runner:PauseRnr")
+	if err != nil || len(keys) != 0 {
+		t.Fatalf("expected empty slice for nil metrics array, got keys=%#v err=%v", keys, err)
+	}
+
+	if _, err := eng.ShowComponentMetrics(context.Background(), "", "host-os"); err == nil {
+		t.Fatal("expected empty node_id to fail validation")
+	}
+	if _, err := eng.ShowComponentMetrics(context.Background(), "bad/node", "host-os"); err == nil {
+		t.Fatal("expected invalid node_id token to fail validation")
+	}
+	if _, err := eng.ShowComponentMetrics(context.Background(), "rv64-compute-01", "bad#component"); err == nil {
+		t.Fatal("expected invalid component token to fail validation")
+	}
 }

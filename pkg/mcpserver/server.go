@@ -291,7 +291,46 @@ func newWithTimeouts(opts Options, readTimeout, pmvTimeout time.Duration) *serve
 		return marshalToolJSONResult(items), nil
 	})
 
-	// 7. list_pigeonmath_views
+	// 7. show_component_metrics
+	componentMetricsTool := mcp.NewTool("show_component_metrics",
+		mcp.WithDescription(fmt.Sprintf("List sorted distinct JSONB metric keys from telemetric_ledger.metrics for a given (node_id, component) via %s.pmf_show_component_metrics.", bSpec.MathSchema)),
+		mcp.WithString("node_id", mcp.Required(), mcp.Description("Hardware node ID (e.g., rv64-coop-01, rv64-compute-01)")),
+		mcp.WithString("component", mcp.Required(), mcp.Description("Telemetry component name (e.g., host-os, net-end0)")),
+	)
+	s.AddTool(componentMetricsTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if opts.Store == nil {
+			return mcp.NewToolResultError("Read-only CTD Ledger is not connected."), nil
+		}
+		nodeID, err := req.RequireString("node_id")
+		if err != nil {
+			return mcp.NewToolResultError("Invalid node_id: missing or non-string value"), nil
+		}
+		if err := core.ValidateTopicToken(nodeID); err != nil {
+			return mcp.NewToolResultError("Invalid node_id: must match ^[a-zA-Z0-9._:-]{1,128}$"), nil
+		}
+		component, err := req.RequireString("component")
+		if err != nil {
+			return mcp.NewToolResultError("Invalid component: missing or non-string value"), nil
+		}
+		if err := core.ValidateTopicToken(component); err != nil {
+			return mcp.NewToolResultError("Invalid component: must match ^[a-zA-Z0-9._:-]{1,128}$"), nil
+		}
+
+		tCtx, cancel := withBoundedTimeout(ctx, readTimeout)
+		defer cancel()
+
+		keys, err := mathEngine.ShowComponentMetrics(tCtx, nodeID, component)
+		if err != nil {
+			return mcp.NewToolResultError(classifyUpstreamError("Component metrics error", err)), nil
+		}
+		return marshalToolJSONResult(map[string]any{
+			"node_id":   nodeID,
+			"component": component,
+			"metrics":   keys,
+		}), nil
+	})
+
+	// 8. list_pigeonmath_views
 	listViewsTool := mcp.NewTool("list_pigeonmath_views",
 		mcp.WithDescription("List cached and certified analytical views (pigeonmath.pmv_*) including original raw SQL intent."),
 	)

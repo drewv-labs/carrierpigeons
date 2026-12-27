@@ -472,6 +472,7 @@ func TestServiceBoundedTimeoutsAndErrorRedaction(t *testing.T) {
 		t.Fatal("expected bounded timeout deadline on DB call")
 	}
 	assertNoLeak("get_node_telemetry", svc.Execute(context.Background(), "get_node_telemetry", map[string]any{"node_id": "rv64-01"}))
+	assertNoLeak("show_component_metrics", svc.Execute(context.Background(), "show_component_metrics", map[string]any{"node_id": "rv64-01", "component": "host-os"}))
 	assertNoLeak("analyze_latest_benchmark", svc.Execute(context.Background(), "analyze_latest_benchmark", map[string]any{"node_id": "rv64-01"}))
 	assertNoLeak("query_readonly_ledger", svc.Execute(context.Background(), "query_readonly_ledger", map[string]any{"sql": "SELECT 1"}))
 	assertNoLeak("propose_pigeonmath_view", svc.Execute(context.Background(), "propose_pigeonmath_view", map[string]any{"view_name": "test_view", "sql": "SELECT 1"}))
@@ -480,4 +481,52 @@ func TestServiceBoundedTimeoutsAndErrorRedaction(t *testing.T) {
 		"script_body": "uname -m\n",
 		"nodes":       []string{"rv64-01"},
 	}))
+}
+
+func TestServiceShowComponentMetricsToolAndPrompt(t *testing.T) {
+	var capturedSQL string
+	var capturedArgs []any
+	mockDB := &serviceMockSafeDB{
+		queryReadOnlyMapsFn: func(_ context.Context, sql string, args ...any) ([]map[string]any, error) {
+			capturedSQL = sql
+			capturedArgs = args
+			return []map[string]any{
+				{"metrics": []any{"cpu_temp_c", "load_1m", "uptime_s"}},
+			}, nil
+		},
+	}
+
+	svc := NewService(Options{Store: mockDB})
+	if !strings.Contains(svc.SystemPrompt(), "pigeonmath.pmf_show_component_metrics") {
+		t.Fatalf("expected SystemPrompt to reference pigeonmath.pmf_show_component_metrics, got:\n%s", svc.SystemPrompt())
+	}
+
+	out := svc.Execute(context.Background(), "show_component_metrics", map[string]any{
+		"node_id":   "rv64-compute-01",
+		"component": "host-os",
+	})
+	if capturedSQL != "SELECT pigeonmath.pmf_show_component_metrics($1, $2) AS metrics" {
+		t.Fatalf("unexpected query SQL: %q", capturedSQL)
+	}
+	if len(capturedArgs) != 2 || capturedArgs[0] != "rv64-compute-01" || capturedArgs[1] != "host-os" {
+		t.Fatalf("unexpected query args: %#v", capturedArgs)
+	}
+	var decoded struct {
+		NodeID    string   `json:"node_id"`
+		Component string   `json:"component"`
+		Metrics   []string `json:"metrics"`
+	}
+	if err := json.Unmarshal([]byte(out), &decoded); err != nil {
+		t.Fatalf("failed decoding show_component_metrics JSON: %v\n%s", err, out)
+	}
+	if decoded.NodeID != "rv64-compute-01" || decoded.Component != "host-os" || len(decoded.Metrics) != 3 {
+		t.Fatalf("unexpected decoded response: %+v", decoded)
+	}
+
+	if errOut := svc.Execute(context.Background(), "show_component_metrics", map[string]any{"node_id": "rv64-compute-01"}); !strings.Contains(errOut, "Missing required argument 'component'") {
+		t.Fatalf("expected missing component error, got %q", errOut)
+	}
+	if errOut := svc.Execute(context.Background(), "show_component_metrics", map[string]any{"node_id": "rv64/bad", "component": "host-os"}); !strings.Contains(errOut, "Invalid argument 'node_id'") {
+		t.Fatalf("expected invalid node_id error, got %q", errOut)
+	}
 }

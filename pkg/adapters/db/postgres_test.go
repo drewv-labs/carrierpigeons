@@ -70,6 +70,7 @@ func TestNormalizePMVNameAndValidateSelectOnlySQL(t *testing.T) {
 
 	validQueries := []string{
 		"SELECT node_id, created_at, updated_at FROM ctd_nodes;",
+		"SELECT pigeonmath.pmf_show_component_metrics('rv64-compute-01', 'host-os');",
 		"WITH recent AS (SELECT node_id, metrics FROM telemetric_ledger) SELECT * FROM recent",
 		"SELECT 'drop table telemetric_ledger; update ctd_nodes' AS literal_note FROM ctd_nodes",
 		"SELECT $$delete from telemetric_ledger$$ AS dollar_literal /* nested /* drop */ comment */ FROM ctd_nodes",
@@ -337,8 +338,11 @@ func TestBuildSCRAMSHA256VerifierRFC7677TestVector(t *testing.T) {
 		"GRANT SELECT ON ALL TABLES IN SCHEMA public TO usr_pigeonmath;",
 		"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO usr_pigeonmath;",
 		"ALTER SCHEMA %I OWNER TO usr_pigeonmath",
+		"ALTER FUNCTION %I.%I(%s) OWNER TO usr_pigeonmath",
 		"GRANT SELECT ON ALL TABLES IN SCHEMA pigeonmath TO pigeoncare_ro;",
+		"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pigeonmath TO pigeoncare_ro;",
 		"ALTER DEFAULT PRIVILEGES FOR ROLE usr_pigeonmath IN SCHEMA pigeonmath GRANT SELECT ON TABLES TO pigeoncare_ro;",
+		"ALTER DEFAULT PRIVILEGES FOR ROLE usr_pigeonmath IN SCHEMA pigeonmath GRANT EXECUTE ON FUNCTIONS TO pigeoncare_ro;",
 	} {
 		if !strings.Contains(ddl, frag) {
 			t.Fatalf("ProvisionRoles DDL missing %q", frag)
@@ -450,6 +454,10 @@ func TestEnsureSchemaAndCopyBatchSQLHygiene(t *testing.T) {
 		"GRANT SELECT ON ALL TABLES IN SCHEMA public TO usr_pigeonmath;",
 		"ALTER SCHEMA pigeonmath OWNER TO usr_pigeonmath;",
 		"ALTER TABLE pigeonmath.pmv_catalog OWNER TO usr_pigeonmath;",
+		"CREATE OR REPLACE FUNCTION pigeonmath.pmf_show_component_metrics(",
+		"ALTER FUNCTION pigeonmath.pmf_show_component_metrics(TEXT, TEXT, INT) OWNER TO usr_pigeonmath;",
+		"GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pigeonmath TO pigeoncare_ro;",
+		"ALTER DEFAULT PRIVILEGES FOR ROLE usr_pigeonmath IN SCHEMA pigeonmath GRANT EXECUTE ON FUNCTIONS TO pigeoncare_ro;",
 	}
 	for _, frag := range requiredInitFragments {
 		if !strings.Contains(initSQL, frag) {
@@ -991,15 +999,17 @@ func TestEnsureMathSchemaUsesPGCatalogForLeastPrivilegeRole(t *testing.T) {
 	for _, frag := range []string{
 		"pg_catalog.pg_class",
 		"pg_catalog.pg_namespace",
+		"pg_catalog.pg_proc",
 		"n.nspname = $1",
 		"c.relname = 'pmv_catalog'",
+		"p.proname = 'pmf_show_component_metrics'",
 	} {
 		if !strings.Contains(ensureMathSchemaExistsQuery, frag) {
 			t.Fatalf("ensureMathSchemaExistsQuery missing %q:\n%s", frag, ensureMathSchemaExistsQuery)
 		}
 	}
 
-	t.Run("returns nil immediately without DDL when pmv_catalog exists in pg_catalog", func(t *testing.T) {
+	t.Run("returns nil immediately without DDL when schema, pmv_catalog, and pmf_show_component_metrics exist in pg_catalog", func(t *testing.T) {
 		store := &PostgresStore{mathSchema: "pigeonmath"}
 		var seenSQL string
 		var seenArgs []any
@@ -1010,6 +1020,8 @@ func TestEnsureMathSchemaUsesPGCatalogForLeastPrivilegeRole(t *testing.T) {
 				return &fakePGXRow{
 					scanFn: func(dest ...any) error {
 						*dest[0].(*bool) = true
+						*dest[1].(*bool) = true
+						*dest[2].(*bool) = true
 						return nil
 					},
 				}
@@ -1020,7 +1032,7 @@ func TestEnsureMathSchemaUsesPGCatalogForLeastPrivilegeRole(t *testing.T) {
 		}
 
 		if err := store.ensureMathSchemaWithConn(context.Background(), conn); err != nil {
-			t.Fatalf("expected least-privilege ctd_ingestor EnsureMathSchema to succeed when pmv_catalog exists, got %v", err)
+			t.Fatalf("expected least-privilege ctd_ingestor EnsureMathSchema to succeed when all math objects exist, got %v", err)
 		}
 		if seenSQL != ensureMathSchemaExistsQuery {
 			t.Fatalf("expected ensureMathSchemaExistsQuery, got %s", seenSQL)
@@ -1029,17 +1041,19 @@ func TestEnsureMathSchemaUsesPGCatalogForLeastPrivilegeRole(t *testing.T) {
 			t.Fatalf("unexpected query args: %#v", seenArgs)
 		}
 		if len(conn.execs) != 0 {
-			t.Fatalf("expected zero DDL Exec calls when pmv_catalog already exists, got %d", len(conn.execs))
+			t.Fatalf("expected zero DDL Exec calls when math schema objects already exist, got %d", len(conn.execs))
 		}
 	})
 
-	t.Run("runs CREATE SCHEMA and CREATE TABLE when pmv_catalog does not exist", func(t *testing.T) {
+	t.Run("runs CREATE SCHEMA, CREATE TABLE, and CREATE OR REPLACE FUNCTION when none exist", func(t *testing.T) {
 		store := &PostgresStore{mathSchema: "pigeonmath"}
 		conn := &fakeSchemaConn{
 			queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
 				return &fakePGXRow{
 					scanFn: func(dest ...any) error {
 						*dest[0].(*bool) = false
+						*dest[1].(*bool) = false
+						*dest[2].(*bool) = false
 						return nil
 					},
 				}
@@ -1049,8 +1063,42 @@ func TestEnsureMathSchemaUsesPGCatalogForLeastPrivilegeRole(t *testing.T) {
 		if err := store.ensureMathSchemaWithConn(context.Background(), conn); err != nil {
 			t.Fatalf("ensureMathSchemaWithConn failed: %v", err)
 		}
-		if len(conn.execs) != 1 || !strings.Contains(conn.execs[0].sql, "CREATE SCHEMA IF NOT EXISTS pigeonmath;") || !strings.Contains(conn.execs[0].sql, "CREATE TABLE IF NOT EXISTS pigeonmath.pmv_catalog") {
-			t.Fatalf("expected pigeonmath DDL execution, got %+v", conn.execs)
+		if len(conn.execs) != 1 ||
+			!strings.Contains(conn.execs[0].sql, "CREATE SCHEMA IF NOT EXISTS pigeonmath;") ||
+			!strings.Contains(conn.execs[0].sql, "CREATE TABLE IF NOT EXISTS pigeonmath.pmv_catalog") ||
+			!strings.Contains(conn.execs[0].sql, "CREATE OR REPLACE FUNCTION pigeonmath.pmf_show_component_metrics(") ||
+			!strings.Contains(conn.execs[0].sql, "pg_catalog.jsonb_object_keys(recent.metrics)") {
+			t.Fatalf("expected full pigeonmath DDL execution, got %+v", conn.execs)
+		}
+	})
+
+	t.Run("upgrades existing schema by creating only pmf_show_component_metrics without CREATE SCHEMA", func(t *testing.T) {
+		store := &PostgresStore{mathSchema: "pigeonmath"}
+		conn := &fakeSchemaConn{
+			queryRowFn: func(_ context.Context, _ string, _ ...any) pgx.Row {
+				return &fakePGXRow{
+					scanFn: func(dest ...any) error {
+						*dest[0].(*bool) = true
+						*dest[1].(*bool) = true
+						*dest[2].(*bool) = false
+						return nil
+					},
+				}
+			},
+		}
+
+		if err := store.ensureMathSchemaWithConn(context.Background(), conn); err != nil {
+			t.Fatalf("ensureMathSchemaWithConn upgrade failed: %v", err)
+		}
+		if len(conn.execs) != 1 {
+			t.Fatalf("expected 1 DDL Exec call, got %d", len(conn.execs))
+		}
+		ddl := conn.execs[0].sql
+		if strings.Contains(ddl, "CREATE SCHEMA") || strings.Contains(ddl, "CREATE TABLE") {
+			t.Fatalf("upgrade of existing schema must not re-run CREATE SCHEMA or CREATE TABLE:\n%s", ddl)
+		}
+		if !strings.Contains(ddl, "CREATE OR REPLACE FUNCTION pigeonmath.pmf_show_component_metrics(") {
+			t.Fatalf("expected pmf_show_component_metrics DDL during upgrade:\n%s", ddl)
 		}
 	})
 

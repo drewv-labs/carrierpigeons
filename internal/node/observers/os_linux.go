@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -25,6 +26,13 @@ func observeOSPlatform(ctx context.Context, pub core.TelemetryPublisher, nodeID 
 
 func collectLinuxHostSample(nodeID string) *core.CTDPayload {
 	event := core.NewCTDPayload(nodeID, "host-os", "active")
+
+	// 0. Report online logical CPU/hart count (and affinity-scoped count when heterogeneous, e.g. SpacemiT K3 8x X100 + 8x A100)
+	onlineCPUs := core.OnlineCPUCount()
+	event.AddMetric("num_cpu", onlineCPUs)
+	if schedCPUs := runtime.NumCPU(); schedCPUs > 0 && schedCPUs != onlineCPUs {
+		event.AddMetric("sched_cpu", schedCPUs)
+	}
 
 	// 1. Parse System Uptime (/proc/uptime)
 	if upBytes, err := os.ReadFile("/proc/uptime"); err == nil {

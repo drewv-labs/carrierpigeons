@@ -824,13 +824,64 @@ func (s *PostgresStore) GetMeshIdentity(ctx context.Context) (*core.MeshIdentity
 }
 
 const ensureMathSchemaExistsQuery = `
-	SELECT EXISTS (
-		SELECT 1
-		FROM pg_catalog.pg_class c
-		JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname = $1 AND c.relname = 'pmv_catalog'
-	)
+	SELECT
+		EXISTS (
+			SELECT 1
+			FROM pg_catalog.pg_namespace
+			WHERE nspname = $1
+		) AS schema_exists,
+		EXISTS (
+			SELECT 1
+			FROM pg_catalog.pg_class c
+			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = $1 AND c.relname = 'pmv_catalog'
+		) AS catalog_exists,
+		EXISTS (
+			SELECT 1
+			FROM pg_catalog.pg_proc p
+			JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+			WHERE n.nspname = $1
+			  AND p.proname = 'pmf_show_component_metrics'
+			  AND p.proargtypes = ARRAY['pg_catalog.text'::regtype, 'pg_catalog.text'::regtype, 'pg_catalog.int4'::regtype]::oidvector
+		) AS metric_fn_exists
 `
+
+func buildShowComponentMetricsFunctionSQL(mathSchema string) string {
+	return fmt.Sprintf(`
+	CREATE OR REPLACE FUNCTION %[1]s.pmf_show_component_metrics(
+		p_node_id TEXT,
+		p_component TEXT,
+		p_sample_limit INT DEFAULT 1000
+	)
+	RETURNS TEXT[]
+	LANGUAGE sql
+	STABLE
+	PARALLEL SAFE
+	SECURITY INVOKER
+	AS $pmf$
+		SELECT COALESCE(
+			ARRAY(
+				SELECT DISTINCT k
+				FROM (
+					SELECT metrics
+					FROM public.telemetric_ledger
+					WHERE node_id = p_node_id
+					  AND component = p_component
+					ORDER BY event_timestamp DESC
+					LIMIT CASE
+						WHEN p_sample_limit IS NULL THEN NULL
+						ELSE GREATEST(p_sample_limit, 0)
+					END
+				) AS recent
+				CROSS JOIN LATERAL pg_catalog.jsonb_object_keys(recent.metrics) AS k
+				WHERE pg_catalog.jsonb_typeof(recent.metrics) = 'object'
+				ORDER BY k
+			),
+			ARRAY[]::text[]
+		);
+	$pmf$;
+	`, mathSchema)
+}
 
 func (s *PostgresStore) ensureMathSchemaWithConn(ctx context.Context, conn pgSchemaConn) error {
 	if err := ValidateSchemaIdentifier(s.mathSchema); err != nil {
@@ -839,16 +890,20 @@ func (s *PostgresStore) ensureMathSchemaWithConn(ctx context.Context, conn pgSch
 	if conn == nil {
 		return fmt.Errorf("postgres store pool is not initialized")
 	}
-	var exists bool
-	if err := conn.QueryRow(ctx, ensureMathSchemaExistsQuery, s.mathSchema).Scan(&exists); err != nil {
-		return fmt.Errorf("check %s.pmv_catalog existence: %w", s.mathSchema, err)
+	var schemaExists, catalogExists, metricFnExists bool
+	if err := conn.QueryRow(ctx, ensureMathSchemaExistsQuery, s.mathSchema).Scan(&schemaExists, &catalogExists, &metricFnExists); err != nil {
+		return fmt.Errorf("check %s schema objects existence: %w", s.mathSchema, err)
 	}
-	if exists {
+	if schemaExists && catalogExists && metricFnExists {
 		return nil
 	}
-	ddl := fmt.Sprintf(`
-	CREATE SCHEMA IF NOT EXISTS %[1]s;
 
+	var ddl strings.Builder
+	if !schemaExists {
+		fmt.Fprintf(&ddl, "\n\tCREATE SCHEMA IF NOT EXISTS %s;\n", s.mathSchema)
+	}
+	if !catalogExists {
+		fmt.Fprintf(&ddl, `
 	CREATE TABLE IF NOT EXISTS %[1]s.pmv_catalog (
 		view_name TEXT PRIMARY KEY CHECK (view_name ~ '^pmv_[a-z0-9_]+$'),
 		submitted_by TEXT NOT NULL DEFAULT SESSION_USER,
@@ -862,14 +917,20 @@ func (s *PostgresStore) ensureMathSchemaWithConn(ctx context.Context, conn pgSch
 		updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 	);
 	`, s.mathSchema)
-	_, err := conn.Exec(ctx, ddl)
+	}
+	if !metricFnExists {
+		ddl.WriteString(buildShowComponentMetricsFunctionSQL(s.mathSchema))
+	}
+	_, err := conn.Exec(ctx, ddl.String())
 	return err
 }
 
-// EnsureMathSchema creates the isolated `pigeonmath` analytical schema and `pmv_catalog` intent cache.
-// Existence is checked via `pg_catalog` (world-readable) rather than `information_schema.tables` (filtered by
-// table privileges), so least-privilege `ctd_ingestor` connections return `nil` immediately when `pmv_catalog`
-// already exists without attempting `CREATE SCHEMA`.
+// EnsureMathSchema creates the isolated `pigeonmath` analytical schema, `pmv_catalog` intent cache,
+// and `pmf_show_component_metrics` helper function.
+// Existence is checked via `pg_catalog` (world-readable) rather than `information_schema` (filtered by
+// object privileges), so least-privilege `ctd_ingestor` connections return `nil` immediately when all
+// objects already exist without attempting `CREATE SCHEMA`, and schema-scoped roles can upgrade missing
+// functions without needing database-level `CREATE` privilege.
 func (s *PostgresStore) EnsureMathSchema(ctx context.Context) error {
 	if err := ValidateSchemaIdentifier(s.mathSchema); err != nil {
 		return err
@@ -1001,6 +1062,7 @@ func buildProvisionRolesSQL(mathSchema, ingestVerifier, readOnlyVerifier, mathVe
 	DO $provision$
 	DECLARE
 		obj RECORD;
+		fn RECORD;
 		is_super BOOLEAN;
 		has_math_admin BOOLEAN;
 		has_ro_admin BOOLEAN;
@@ -1069,6 +1131,21 @@ func buildProvisionRolesSQL(mathSchema, ingestVerifier, readOnlyVerifier, mathVe
 				EXECUTE format('ALTER TABLE %%I.%%I OWNER TO usr_pigeonmath', %[4]s, obj.relname);
 			END IF;
 		END LOOP;
+
+		FOR fn IN
+			SELECT p.prokind, p.proname, pg_catalog.pg_get_function_identity_arguments(p.oid) AS args
+			FROM pg_catalog.pg_proc p
+			JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+			WHERE n.nspname = %[4]s
+			  AND p.prokind IN ('f', 'p')
+			  AND pg_catalog.pg_get_userbyid(p.proowner) <> 'usr_pigeonmath'
+		LOOP
+			IF fn.prokind = 'p' THEN
+				EXECUTE format('ALTER PROCEDURE %%I.%%I(%%s) OWNER TO usr_pigeonmath', %[4]s, fn.proname, fn.args);
+			ELSE
+				EXECUTE format('ALTER FUNCTION %%I.%%I(%%s) OWNER TO usr_pigeonmath', %[4]s, fn.proname, fn.args);
+			END IF;
+		END LOOP;
 	END
 	$provision$;
 
@@ -1092,7 +1169,9 @@ func buildProvisionRolesSQL(mathSchema, ingestVerifier, readOnlyVerifier, mathVe
 	GRANT USAGE, CREATE ON SCHEMA %[5]s TO pigeoncare_ro;
 	GRANT SELECT, INSERT, UPDATE, DELETE ON %[5]s.pmv_catalog TO pigeoncare_ro;
 	GRANT SELECT ON ALL TABLES IN SCHEMA %[5]s TO pigeoncare_ro;
+	GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA %[5]s TO pigeoncare_ro;
 	ALTER DEFAULT PRIVILEGES FOR ROLE usr_pigeonmath IN SCHEMA %[5]s GRANT SELECT ON TABLES TO pigeoncare_ro;
+	ALTER DEFAULT PRIVILEGES FOR ROLE usr_pigeonmath IN SCHEMA %[5]s GRANT EXECUTE ON FUNCTIONS TO pigeoncare_ro;
 	DO $provision_defaults$
 	DECLARE
 		is_super BOOLEAN;
@@ -1100,6 +1179,7 @@ func buildProvisionRolesSQL(mathSchema, ingestVerifier, readOnlyVerifier, mathVe
 		SELECT rolsuper INTO is_super FROM pg_roles WHERE rolname = CURRENT_USER;
 		IF COALESCE(is_super, false) OR pg_has_role(CURRENT_USER, 'pigeoncare_ro', 'SET') THEN
 			EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE pigeoncare_ro IN SCHEMA %%I GRANT SELECT ON TABLES TO usr_pigeonmath', %[4]s);
+			EXECUTE format('ALTER DEFAULT PRIVILEGES FOR ROLE pigeoncare_ro IN SCHEMA %%I GRANT EXECUTE ON FUNCTIONS TO usr_pigeonmath', %[4]s);
 		END IF;
 	END
 	$provision_defaults$;

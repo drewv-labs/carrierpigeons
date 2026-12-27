@@ -242,7 +242,7 @@ func newMQTTClientWithOptions(cfg Options, openConn func(*url.URL, mqtt.ClientOp
 			NodeID:    cfg.NodeID,
 			Arch:      runtime.GOARCH,
 			OS:        runtime.GOOS,
-			NumCPU:    runtime.NumCPU(),
+			NumCPU:    core.OnlineCPUCount(),
 			BootTags:  c.bootTags,
 			Meta:      maps.Clone(c.meta),
 			Timestamp: time.Now().UTC(),

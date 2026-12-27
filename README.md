@@ -102,6 +102,7 @@ Transitioning beyond passive logging, CarrierPigeons pairs continuous hardware o
   ```sh
   pigeons tui                                # 1:Fleet Overview, 2:RunnerManager, 3:PigeonMath, 4:PigeonCare
   pigeons math list                          # List certified pigeonmath.pmv_* views
+  pigeons math metrics rv64-compute-01 host-os # List distinct JSONB metric keys via pigeonmath.pmf_show_component_metrics
   pigeons math inspect pmv_thermal_rollup    # Show raw intent, tuned SQL, and certification status
   pigeons math create thermal_rollup "SELECT node_id, AVG((metrics->>'cpu_temp_c')::float) FROM telemetric_ledger GROUP BY 1"
   pigeons care --mode default                # Launch PigeonCare SRE tab ('default', 'auto_edit', or 'yolo')
@@ -109,7 +110,7 @@ Transitioning beyond passive logging, CarrierPigeons pairs continuous hardware o
 
 📐 **PigeonMath (`internal/pigeonmath`) — Analytics TUI & Certified `pmv_*` View Engine**
 * **`btop`-Inspired TUI Telemetry Graphs:** Auto-refreshing 1-minute aggregated time-series plots tracking `#nodes` (`Total`, `Live`, `Quiet`) and `#CTD/min` (`Observer`, `Runner`, `Tracer`).
-* **Certified & Ad-Hoc View Propagation (`usr_pigeonmath` / `pigeonmath.*`):** Dedicated `usr_pigeonmath` PostgreSQL role enforces strictly read-only access on `public.*` CTD Ledger tables while holding full ownership over the `pigeonmath` schema for ad-hoc analytical views and certified `pigeonmath.pmv_*` views (`pigeonmath.pmv_catalog` caches raw SQL intent, tunes via `PigeonCare`, validates via `EXPLAIN`, materializes, and certifies output integrity).
+* **Certified & Ad-Hoc View Propagation (`usr_pigeonmath` / `pigeonmath.*`):** Dedicated `usr_pigeonmath` PostgreSQL role enforces strictly read-only access on `public.*` CTD Ledger tables while holding full ownership over the `pigeonmath` schema for ad-hoc analytical views, helper functions (`pigeonmath.pmf_show_component_metrics(node_id, component)`), and certified `pigeonmath.pmv_*` views (`pigeonmath.pmv_catalog` caches raw SQL intent, tunes via `PigeonCare`, validates via `EXPLAIN`, materializes, and certifies output integrity).
 
 🩺 **PigeonCare & PigeonMCP (`cmd/pigeonmcp` / `pkg/mcpserver`) — Read-Only AI Diagnostics**
 * **Hard Read-Only CTD Ledger Invariant:** `PigeonCare` and `PigeonMCP` connect through `db.AgentSafeDB` (`READ ONLY` PostgreSQL transactions + `pigeoncare_ro` RBAC role). Under no circumstances can an LLM agent write to or mutate public CTD Ledger tables; analytical output is strictly isolated to `pigeonmath.pmv_*` views.

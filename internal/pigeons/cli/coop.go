@@ -127,7 +127,7 @@ var coopMigrateCmd = &cobra.Command{
 		if err := store.EnsureSchema(ctx); err != nil {
 			return fmt.Errorf("schema migration failed: %w", err)
 		}
-		fmt.Fprintf(out, "[+] Verified PostgreSQL schema (telemetric_ledger, ctd_mesh, ctd_nodes, ctd_artifacts, ctd_traces, %s.pmv_catalog).\n",
+		fmt.Fprintf(out, "[+] Verified PostgreSQL schema (telemetric_ledger, ctd_mesh, ctd_nodes, ctd_artifacts, ctd_traces, %[1]s.pmv_catalog, %[1]s.pmf_show_component_metrics).\n",
 			cfg.Brand.MathSchema)
 		return nil
 	},

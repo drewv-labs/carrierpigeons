@@ -1139,3 +1139,52 @@ func TestMCPHTTPHardeningAndTLSFailClosedPolicy(t *testing.T) {
 		t.Fatal("expected httpSrv.Close() on Shutdown error to unblock server promptly")
 	}
 }
+
+func TestMCPShowComponentMetricsTool(t *testing.T) {
+	var capturedSQL string
+	var capturedArgs []any
+	store := &configurableAgentSafeDB{
+		queryReadOnlyMapsFn: func(_ context.Context, sql string, args ...any) ([]map[string]any, error) {
+			capturedSQL = sql
+			capturedArgs = args
+			return []map[string]any{
+				{"metrics": []any{"cpu_temp_c", "load_1m", "mem_used_mb"}},
+			}, nil
+		},
+	}
+
+	srv := New(Options{Store: store})
+	tool := srv.GetTool("show_component_metrics")
+	if tool == nil {
+		t.Fatal("expected show_component_metrics tool to be registered")
+	}
+
+	res, err := tool.Handler(context.Background(), makeToolReq(map[string]any{
+		"node_id":   "rv64-compute-01",
+		"component": "host-os",
+	}))
+	if err != nil {
+		t.Fatalf("show_component_metrics handler returned unexpected error: %v", err)
+	}
+	if res.IsError {
+		t.Fatalf("expected success result, got error: %s", extractResultText(t, res))
+	}
+	if capturedSQL != "SELECT pigeonmath.pmf_show_component_metrics($1, $2) AS metrics" {
+		t.Fatalf("unexpected SQL: %q", capturedSQL)
+	}
+	if len(capturedArgs) != 2 || capturedArgs[0] != "rv64-compute-01" || capturedArgs[1] != "host-os" {
+		t.Fatalf("unexpected args: %#v", capturedArgs)
+	}
+	txt := extractResultText(t, res)
+	if !strings.Contains(txt, `"cpu_temp_c"`) || !strings.Contains(txt, `"load_1m"`) || !strings.Contains(txt, `"mem_used_mb"`) {
+		t.Fatalf("expected metric keys in JSON response, got: %s", txt)
+	}
+
+	badRes, err := tool.Handler(context.Background(), makeToolReq(map[string]any{
+		"node_id":   "rv64-compute-01",
+		"component": "bad#comp",
+	}))
+	if err != nil || !badRes.IsError || !strings.Contains(extractResultText(t, badRes), "Invalid component") {
+		t.Fatalf("expected Invalid component error result, got res=%+v err=%v", badRes, err)
+	}
+}

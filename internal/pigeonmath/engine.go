@@ -15,6 +15,7 @@ import (
 	"github.com/drewv-labs/carrierpigeons/pkg/adapters/db"
 	"github.com/drewv-labs/carrierpigeons/pkg/adapters/llm"
 	"github.com/drewv-labs/carrierpigeons/pkg/brand"
+	"github.com/drewv-labs/carrierpigeons/pkg/core"
 )
 
 var fencedSQLBlockRe = regexp.MustCompile("(?is)```(?:sql)?\\s*(.*?)```")
@@ -26,6 +27,7 @@ Schema reference (strictly READ ONLY on public tables):
 - public.ctd_nodes(node_id, arch, os, status, boot_tags TEXT[], operator_tags TEXT[], tags TEXT[], last_seen, updated_at, updated_by, meta JSONB)
 - public.ctd_artifacts(id, kind, node_id, meta JSONB, created_at, updated_at, updated_by)
 - public.ctd_traces(id, source_id, verb, target_id, node_id, run_id, meta JSONB, event_timestamp, db_actor)
+- pigeonmath.pmf_show_component_metrics(p_node_id TEXT, p_component TEXT, p_sample_limit INT DEFAULT 1000) RETURNS TEXT[] — returns sorted distinct JSONB keys from public.telemetric_ledger.metrics for a given (node_id, component) pair using idx_ledger_node_comp_ts.
 
 Rules:
 1. Preserve the exact analytical intent and output column semantics of the raw SQL query.
@@ -435,4 +437,53 @@ func (e *Engine) QueryPMV(ctx context.Context, viewName string, limit int) ([]ma
 	}
 	q := fmt.Sprintf("SELECT * FROM %s.%s LIMIT %d", e.mathSchema, normName, limit)
 	return e.store.QueryReadOnlyMaps(ctx, q)
+}
+
+// ShowComponentMetrics invokes `<mathSchema>.pmf_show_component_metrics(node_id, component)` inside a READ ONLY
+// transaction to return the sorted distinct JSONB keys present in `telemetric_ledger.metrics`.
+func (e *Engine) ShowComponentMetrics(ctx context.Context, nodeID, component string) ([]string, error) {
+	if e == nil || e.store == nil {
+		return nil, fmt.Errorf("pigeonmath store is not connected")
+	}
+	nodeID = strings.TrimSpace(nodeID)
+	component = strings.TrimSpace(component)
+	if err := core.ValidateTopicToken(nodeID); err != nil {
+		return nil, fmt.Errorf("invalid node_id: %w", err)
+	}
+	if err := core.ValidateTopicToken(component); err != nil {
+		return nil, fmt.Errorf("invalid component: %w", err)
+	}
+	q := fmt.Sprintf("SELECT %s.pmf_show_component_metrics($1, $2) AS metrics", e.mathSchema)
+	rows, err := e.store.QueryReadOnlyMaps(ctx, q, nodeID, component)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return []string{}, nil
+	}
+	return decodeStringArrayValue(rows[0]["metrics"]), nil
+}
+
+func decodeStringArrayValue(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		out := make([]string, len(v))
+		copy(out, v)
+		return out
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if item == nil {
+				continue
+			}
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			} else {
+				out = append(out, fmt.Sprint(item))
+			}
+		}
+		return out
+	default:
+		return []string{}
+	}
 }

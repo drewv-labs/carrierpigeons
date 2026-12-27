@@ -94,10 +94,11 @@ func (s *Service) SystemPrompt() string {
 	return fmt.Sprintf(`You are %s, the autonomous hardware diagnostics & SRE specialist for %s.
 Capabilities & Boundaries:
 1. You have STRICTLY READ-ONLY access to the public PostgreSQL CTD Ledger (telemetric_ledger, ctd_nodes, ctd_artifacts, ctd_traces). You can NEVER insert, update, or delete ledger records.
-2. You can create certified analytical SQL views inside the isolated %s schema (%s.pmv_*) via propose_pigeonmath_view.
-3. You can synthesize and deploy sandboxed ephemeral diagnostic Runners (sh, bash, python3) to heterogeneous nodes (riscv64, arm64, amd64) via dispatch_ephemeral_runner, subject to operator permission mode (%s).
+2. You can discover the exact sorted JSONB metric keys emitted by any (node_id, component) pair via show_component_metrics (backed by %s.pmf_show_component_metrics(node_id, component) -> TEXT[]). Call it before scaffolding dedicated per-node/component timeseries views (SELECT event_timestamp, metrics->>'<key>' AS <key>, ... FROM telemetric_ledger WHERE node_id = ... AND component = ...) or validating available component metrics.
+3. You can create certified analytical SQL views inside the isolated %s schema (%s.pmv_*) via propose_pigeonmath_view.
+4. You can synthesize and deploy sandboxed ephemeral diagnostic Runners (sh, bash, python3) to heterogeneous nodes (riscv64, arm64, amd64) via dispatch_ephemeral_runner, subject to operator permission mode (%s).
 Keep diagnostics concise, data-driven, and cite concrete metrics (CPU cooler RPM, thermals, load, NPU/GPU telemetry).`,
-		s.brand.AgentName, s.brand.ProductName, s.brand.MathSchema, s.brand.MathSchema, s.gate.Mode().DisplayLabel())
+		s.brand.AgentName, s.brand.ProductName, s.brand.MathSchema, s.brand.MathSchema, s.brand.MathSchema, s.gate.Mode().DisplayLabel())
 }
 
 // StreamChat streams an assistant turn with automatic read-only ledger & gated runner tool execution.
@@ -167,6 +168,27 @@ func (s *Service) Definitions() []map[string]any {
 						},
 					},
 					"required": []string{"sql"},
+				},
+			},
+		},
+		{
+			"type": "function",
+			"function": map[string]any{
+				"name":        "show_component_metrics",
+				"description": fmt.Sprintf("List sorted distinct JSONB metric keys from telemetric_ledger.metrics for a given (node_id, component) via %s.pmf_show_component_metrics. Ideal for scaffolding per-node component views or validating available metrics.", s.brand.MathSchema),
+				"parameters": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"node_id": map[string]any{
+							"type":        "string",
+							"description": "Target hardware node ID (e.g., rv64-compute-01)",
+						},
+						"component": map[string]any{
+							"type":        "string",
+							"description": "Telemetry component name (e.g., host-os, net-end0, nvidia-gpu-0)",
+						},
+					},
+					"required": []string{"node_id", "component"},
 				},
 			},
 		},
@@ -572,6 +594,41 @@ func (s *Service) executeRaw(ctx context.Context, name string, args map[string]a
 		raw, err := json.MarshalIndent(jsonutil.SanitizeValue(rows), "", "  ")
 		if err != nil {
 			return "Error: failed to serialize ledger query results"
+		}
+		return string(raw)
+
+	case "show_component_metrics":
+		nodeID, _ := args["node_id"].(string)
+		nodeID = strings.TrimSpace(nodeID)
+		if nodeID == "" {
+			return "Error: Missing required argument 'node_id'"
+		}
+		if err := core.ValidateTopicToken(nodeID); err != nil {
+			return "Error: Invalid argument 'node_id': must match ^[a-zA-Z0-9._:-]{1,128}$"
+		}
+		component, _ := args["component"].(string)
+		component = strings.TrimSpace(component)
+		if component == "" {
+			return "Error: Missing required argument 'component'"
+		}
+		if err := core.ValidateTopicToken(component); err != nil {
+			return "Error: Invalid argument 'component': must match ^[a-zA-Z0-9._:-]{1,128}$"
+		}
+
+		tCtx, cancel := withBoundedTimeout(ctx, defaultReadToolTimeout)
+		defer cancel()
+
+		keys, err := s.math.ShowComponentMetrics(tCtx, nodeID, component)
+		if err != nil {
+			return classifyDBError("Component metric lookup failed", err)
+		}
+		raw, err := json.MarshalIndent(map[string]any{
+			"node_id":   nodeID,
+			"component": component,
+			"metrics":   keys,
+		}, "", "  ")
+		if err != nil {
+			return "Error: failed to serialize component metrics"
 		}
 		return string(raw)
 

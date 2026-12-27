@@ -92,6 +92,39 @@ CREATE TABLE IF NOT EXISTS pigeonmath.pmv_catalog (
 	updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+CREATE OR REPLACE FUNCTION pigeonmath.pmf_show_component_metrics(
+	p_node_id TEXT,
+	p_component TEXT,
+	p_sample_limit INT DEFAULT 1000
+)
+RETURNS TEXT[]
+LANGUAGE sql
+STABLE
+PARALLEL SAFE
+SECURITY INVOKER
+AS $pmf$
+	SELECT COALESCE(
+		ARRAY(
+			SELECT DISTINCT k
+			FROM (
+				SELECT metrics
+				FROM public.telemetric_ledger
+				WHERE node_id = p_node_id
+				  AND component = p_component
+				ORDER BY event_timestamp DESC
+				LIMIT CASE
+					WHEN p_sample_limit IS NULL THEN NULL
+					ELSE GREATEST(p_sample_limit, 0)
+				END
+			) AS recent
+			CROSS JOIN LATERAL pg_catalog.jsonb_object_keys(recent.metrics) AS k
+			WHERE pg_catalog.jsonb_typeof(recent.metrics) = 'object'
+			ORDER BY k
+		),
+		ARRAY[]::text[]
+	);
+$pmf$;
+
 -- Least-Privilege Role Separation:
 -- 1) ctd_ingestor: PigeonCoop COPY/INSERT ingestion role (NOSUPERUSER)
 -- 2) pigeoncare_ro: Read-Only on public CTD Ledger + isolated view management in pigeonmath (NOSUPERUSER)
@@ -134,9 +167,13 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO usr_pigeonma
 
 ALTER SCHEMA pigeonmath OWNER TO usr_pigeonmath;
 ALTER TABLE pigeonmath.pmv_catalog OWNER TO usr_pigeonmath;
+ALTER FUNCTION pigeonmath.pmf_show_component_metrics(TEXT, TEXT, INT) OWNER TO usr_pigeonmath;
 
 GRANT USAGE, CREATE ON SCHEMA pigeonmath TO pigeoncare_ro;
 GRANT SELECT, INSERT, UPDATE, DELETE ON pigeonmath.pmv_catalog TO pigeoncare_ro;
 GRANT SELECT ON ALL TABLES IN SCHEMA pigeonmath TO pigeoncare_ro;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA pigeonmath TO pigeoncare_ro;
 ALTER DEFAULT PRIVILEGES FOR ROLE usr_pigeonmath IN SCHEMA pigeonmath GRANT SELECT ON TABLES TO pigeoncare_ro;
+ALTER DEFAULT PRIVILEGES FOR ROLE usr_pigeonmath IN SCHEMA pigeonmath GRANT EXECUTE ON FUNCTIONS TO pigeoncare_ro;
 ALTER DEFAULT PRIVILEGES FOR ROLE pigeoncare_ro IN SCHEMA pigeonmath GRANT SELECT ON TABLES TO usr_pigeonmath;
+ALTER DEFAULT PRIVILEGES FOR ROLE pigeoncare_ro IN SCHEMA pigeonmath GRANT EXECUTE ON FUNCTIONS TO usr_pigeonmath;
